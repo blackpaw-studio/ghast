@@ -5,14 +5,14 @@ import os
 /// What `TartBackend` tells the history as a VM goes from claimed to finished.
 @MainActor
 protocol JobHistoryRecording: AnyObject {
-    /// A VM took a job; the record starts Running.
+    /// A VM has booted and no job has started on it: the record starts Waiting.
     func begin(runnerID: String, vmID: String, at start: Date)
     /// The VM failed before a job started. Updates the VM's record, or makes one.
     func didNotStart(runnerID: String, vmID: String, startedAt: Date, message: String)
     func jobStarted(runnerID: String, vmID: String, name: String)
     func runInfo(runnerID: String, vmID: String, info: GuestRunInfo)
     func finish(runnerID: String, vmID: String, result: JobHistoryResult, at end: Date)
-    /// No job ran and nothing failed: the record goes.
+    /// No job started and nothing failed before the guest ran: the record goes.
     func discard(runnerID: String, vmID: String)
 }
 
@@ -59,8 +59,8 @@ final class JobHistory: JobHistoryRecording, JobHistoryDeleting {
         self.clock = clock
     }
 
-    /// Newest first. The first call for a runner loads it; a record still Running was left by
-    /// a VM that is gone, so it becomes Unknown.
+    /// Newest first. The first call for a runner loads it; a record left by a VM that is gone
+    /// is Unknown if it was Running, and dropped if it was still Waiting (no job, no row).
     func records(for runnerID: String) -> [JobHistoryRecord] {
         _ = revision
         return Array(load(runnerID).reversed())
@@ -77,7 +77,7 @@ final class JobHistory: JobHistoryRecording, JobHistoryDeleting {
             records.removeAll { $0.id == vmID }
             records.append(JobHistoryRecord(
                 id: vmID, jobName: nil, workflowName: nil, repository: nil, runID: nil, runAttempt: nil,
-                result: .running, startedAt: start, finishedAt: nil, failureMessage: nil
+                result: .waiting, startedAt: start, finishedAt: nil, failureMessage: nil
             ))
         }
     }
@@ -99,7 +99,10 @@ final class JobHistory: JobHistoryRecording, JobHistoryDeleting {
     }
 
     func jobStarted(runnerID: String, vmID: String, name: String) {
-        update(runnerID, vmID) { $0.jobName = JobText.clean(name) }
+        update(runnerID, vmID) {
+            $0.jobName = JobText.clean(name)
+            if $0.result == .waiting { $0.result = .running }
+        }
     }
 
     func runInfo(runnerID: String, vmID: String, info: GuestRunInfo) {
@@ -146,10 +149,12 @@ final class JobHistory: JobHistoryRecording, JobHistoryDeleting {
         if let existing = loaded[runnerID] { return existing }
         guard !deleted.contains(runnerID) else { return [] }
         var records = store.load(runnerID: runnerID)
+        let waiting = records.count { $0.result == .waiting }
+        records.removeAll { $0.result == .waiting }
         let stale = records.indices.filter { records[$0].result == .running }
         for index in stale { records[index].result = .unknown }
         loaded[runnerID] = records
-        if !stale.isEmpty { save(records, runnerID) }
+        if !stale.isEmpty || waiting > 0 { save(records, runnerID) }
         return records
     }
 

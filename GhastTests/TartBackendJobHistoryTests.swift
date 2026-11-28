@@ -152,8 +152,8 @@ struct TartBackendJobHistoryTests {
         #expect(records(h, runner).isEmpty)
     }
 
-    @Test("the runner exiting cleanly before any job leaves no record; a non-zero exit is Didn't start")
-    func exitBeforeJob() async throws {
+    @Test("a VM that has booted and has no job yet is a Waiting row, and a job turns it Running then Succeeded")
+    func waitingThenJob() async throws {
         let h = TartHarness()
         defer { h.cleanup() }
         let runner = h.addRunner()
@@ -161,20 +161,63 @@ struct TartBackendJobHistoryTests {
 
         try await h.service.startRunner(id: runner.id)
         #expect(await h.settled { h.cli.jobsStarted == 1 })
+        #expect(await h.settled { records(h, runner).first?.result == .waiting })
+        #expect(records(h, runner).first?.jobName == nil)
+
+        startJob(h, vm)
+        #expect(await h.settled { records(h, runner).first?.result == .running })
+        complete(h, vm, result: "Succeeded")
+        #expect(await h.settled { records(h, runner).first?.result == .succeeded })
+        await h.service.stopRunner(id: runner.id)
+        #expect(records(h, runner).count == 1)
+    }
+
+    @Test("a waiting VM that Stop ends leaves no row")
+    func waitingThenStop() async throws {
+        let h = TartHarness()
+        defer { h.cleanup() }
+        let runner = h.addRunner()
+
+        try await h.service.startRunner(id: runner.id)
+        #expect(await h.settled { records(h, runner).first?.result == .waiting })
+        await h.service.stopRunner(id: runner.id)
+
+        #expect(records(h, runner).isEmpty)
+    }
+
+    @Test("a waiting VM whose runner crashes leaves no row")
+    func waitingThenCrash() async throws {
+        let h = TartHarness()
+        defer { h.cleanup() }
+        let runner = h.addRunner()
+        let vm = h.vmName(runner, iteration: 1)
+
+        try await h.service.startRunner(id: runner.id)
+        #expect(await h.settled { h.cli.jobsStarted == 1 })
+        #expect(await h.settled { records(h, runner).first?.result == .waiting })
+        h.cli.endJob(vm, code: 3)
+        #expect(await h.settled { h.log.all.contains("delete \(vm)") })
+        await h.service.stopRunner(id: runner.id)
+
+        #expect(records(h, runner).isEmpty)
+    }
+
+    @Test("a waiting VM whose demand goes away and exits cleanly leaves no row")
+    func waitingThenCleanExit() async throws {
+        let h = TartHarness()
+        defer { h.cleanup() }
+        let runner = h.addRunner()
+        let vm = h.vmName(runner, iteration: 1)
+
+        try await h.service.startRunner(id: runner.id)
+        #expect(await h.settled { h.cli.jobsStarted == 1 })
+        #expect(await h.settled { records(h, runner).first?.result == .waiting })
         h.demand.source(runner)?.emit(0)
         h.cli.endJob(vm, code: 0)
         #expect(await h.settled { h.log.all.contains("delete \(vm)") })
-        #expect(records(h, runner).isEmpty)
-
-        h.demand.source(runner)?.emit(1)
-        let second = h.vmName(runner, iteration: 2)
-        #expect(await h.settled { h.cli.jobsStarted == 2 })
-        h.cli.endJob(second, code: 3)
-        #expect(await h.settled { records(h, runner).contains { $0.result == .didNotStart } })
         await h.service.stopRunner(id: runner.id)
 
-        let record = try #require(records(h, runner).first { $0.result == .didNotStart })
-        #expect(record.failureMessage == "Error: \(TartBackendError.runnerExited(3).localizedDescription)")
+        #expect(records(h, runner).isEmpty)
     }
 
     @Test("run info from another owner is dropped: no link, the rest of the record stays")

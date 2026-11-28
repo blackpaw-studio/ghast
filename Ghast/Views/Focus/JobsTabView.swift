@@ -14,7 +14,7 @@ struct JobsTabView: View {
 
     var body: some View {
         // A running row's length counts up each second; otherwise only "3 min ago" ages.
-        let period: TimeInterval = records.contains { $0.result == .running || $0.result == .waiting } ? 1 : 30
+        let period: TimeInterval = records.contains { $0.result == .running } ? 1 : 30
         TimelineView(.periodic(from: .now, by: period)) { _ in
             let now = context.clock.now()
             Group {

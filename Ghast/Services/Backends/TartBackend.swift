@@ -340,7 +340,6 @@ final class TartBackend: RunnerBackend {
         let tarball = try await prepare(entry, runner: runner, image: image, cli: cli)
         try checkStop(entry)
         guard try await reserveSlot(vm, cli: cli) else { return .noSlot }
-        if let startedAt = vm.historyStartedAt { history.begin(runnerID: runner.id, vmID: vm.id, at: startedAt) }
         try checkStop(entry)
 
         // Recorded before the clone exists, so a crash at any later point finds it.
@@ -371,6 +370,8 @@ final class TartBackend: RunnerBackend {
         try await waitForGuest(cli, vm: vm, entry: entry)
         vm.isReachable = true
         publish(entry)
+        // The guest is up: the row appears as Waiting until a job prints `Running job:`.
+        if let startedAt = vm.historyStartedAt { history.begin(runnerID: runner.id, vmID: vm.id, at: startedAt) }
 
         // A job cancelled while this VM booted lowers the demand; registering anyway would
         // leave a runner idling in a VM that holds a slot of the shared budget.
@@ -718,7 +719,9 @@ final class TartBackend: RunnerBackend {
 
     /// Settles the VM's record once its outcome is known. The tracker already holds every
     /// line (the stream ends before the exit is reported), so nothing can arrive later and
-    /// turn a result into Unknown. A VM that took no job and failed nothing leaves no row.
+    /// turn a result into Unknown. A VM that ends without a job leaves no row, however it ends;
+    /// only an error thrown before a job could start (pull, clone, boot, registration, guest
+    /// script) is a Didn't-start row.
     private func recordOutcome(_ vm: VMRun, outcome: VMOutcome, entry: OnDemandEntry, runner: LocalRunner) {
         guard let startedAt = vm.historyStartedAt else { return }
         let seen = vm.tracker.snapshot
@@ -741,8 +744,7 @@ final class TartBackend: RunnerBackend {
 
     private static func failure(of outcome: VMOutcome) -> (any Error)? {
         switch outcome {
-        case .noSlot, .isolationNotReady, .abandoned, .exited(0): nil
-        case let .exited(code): TartBackendError.runnerExited(code)
+        case .noSlot, .isolationNotReady, .abandoned, .exited: nil
         case let .failed(error): error
         }
     }
