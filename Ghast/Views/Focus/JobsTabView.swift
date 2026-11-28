@@ -14,7 +14,7 @@ struct JobsTabView: View {
 
     var body: some View {
         // A running row's length counts up each second; otherwise only "3 min ago" ages.
-        let period: TimeInterval = records.contains { $0.result == .running } ? 1 : 30
+        let period: TimeInterval = records.contains { $0.result == .running || $0.result == .waiting } ? 1 : 30
         TimelineView(.periodic(from: .now, by: period)) { _ in
             let now = context.clock.now()
             Group {
@@ -149,7 +149,7 @@ struct JobHistoryRow: View {
         case .succeeded: .green
         case .running: .orange
         case .failed, .didNotStart: .red
-        case .cancelled, .unknown: Color(nsColor: .secondaryLabelColor)
+        case .cancelled, .unknown, .waiting: Color(nsColor: .secondaryLabelColor)
         }
     }
 
@@ -161,6 +161,7 @@ struct JobHistoryRow: View {
         case .running: "play.circle.fill"
         case .didNotStart: "exclamationmark.triangle.fill"
         case .unknown: "questionmark.circle"
+        case .waiting: "hourglass"
         }
     }
 

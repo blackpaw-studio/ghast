@@ -9,6 +9,7 @@ extension JobHistoryResult {
         case .running: "Running"
         case .didNotStart: "Didn't start"
         case .unknown: "Unknown"
+        case .waiting: "Waiting for job"
         }
     }
 }
@@ -20,6 +21,7 @@ extension JobHistoryRecord {
         if let jobName { return jobName }
         switch result {
         case .running: return "Starting job…"
+        case .waiting: return "No job yet"
         case .didNotStart: return "No job started"
         case .succeeded, .failed, .cancelled, .unknown: return "Unnamed job"
         }
@@ -38,7 +40,7 @@ extension JobHistoryRecord {
         switch result {
         case .running: now.timeIntervalSince(startedAt)
         case .succeeded, .failed, .cancelled: finishedAt.map { $0.timeIntervalSince(startedAt) }
-        case .didNotStart, .unknown: nil
+        case .didNotStart, .unknown, .waiting: nil
         }
     }
 }
