@@ -149,7 +149,7 @@ struct JobHistoryRow: View {
         case .succeeded: .green
         case .running: .orange
         case .failed, .didNotStart: .red
-        case .cancelled, .unknown: Color(nsColor: .secondaryLabelColor)
+        case .cancelled, .unknown, .waiting: Color(nsColor: .secondaryLabelColor)
         }
     }
 
@@ -161,6 +161,7 @@ struct JobHistoryRow: View {
         case .running: "play.circle.fill"
         case .didNotStart: "exclamationmark.triangle.fill"
         case .unknown: "questionmark.circle"
+        case .waiting: "hourglass"
         }
     }
 

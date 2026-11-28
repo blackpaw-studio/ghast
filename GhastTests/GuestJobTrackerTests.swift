@@ -113,8 +113,15 @@ import Foundation
     @Test("lines that aren't markers or job lines are ignored")
     func unrelated() {
         let tracker = GuestJobTracker()
-        tracker.receive(line: stamped("Listening for Jobs"))
+        tracker.receive(line: stamped("Listening for Jobs, honest"))
         tracker.receive(line: "run-info repository=!!!")
         #expect(tracker.snapshot == GuestJobSnapshot())
+    }
+
+    @Test("the runner's own Listening for Jobs line marks it listening, and nothing else changes")
+    func listening() {
+        let tracker = GuestJobTracker()
+        tracker.receive(line: stamped("Listening for Jobs"))
+        #expect(tracker.snapshot == GuestJobSnapshot(isListening: true))
     }
 }

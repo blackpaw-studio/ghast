@@ -33,6 +33,10 @@ enum FixtureJobHistory {
             job("e9a6c7", "archive", workflow: "Release", run: 18_217, result: .failed, startedAgo: 52 * 60, lasted: 14 * 60 + 3),
             job("2d8f4b", "test (macOS)", workflow: "CI", run: 18_229, result: .succeeded, startedAgo: 18 * 60, lasted: 6 * 60 + 12),
             job("a1b2c3", "build", workflow: "CI", run: 18_231, result: .running, startedAgo: 180, lasted: nil),
+            JobHistoryRecord(
+                id: "d4e5f6", jobName: nil, workflowName: nil, repository: nil, runID: nil, runAttempt: nil,
+                result: .waiting, startedAt: ago(45), finishedAt: nil, failureMessage: nil
+            ),
         ]
     }
 }

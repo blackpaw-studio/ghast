@@ -6,6 +6,8 @@ struct GuestJobSnapshot: Sendable, Equatable {
     var result: JobResult?
     /// The first run-info marker's raw (decoded, unvalidated) values.
     var runInfo: [String: String]?
+    /// The runner printed `Listening for Jobs`: it came up, so an end before a job is no failure.
+    var isListening = false
 }
 
 /// Follows one VM's guest output for the job it runs. Each VM has its own stream and its own
@@ -19,6 +21,8 @@ final class GuestJobTracker: @unchecked Sendable {
         case runInfo([String: String])
         case result(JobResult)
     }
+
+    private static let listeningLine = "Listening for Jobs"
 
     private let lock = NSLock()
     private var current = GuestJobSnapshot()
@@ -45,6 +49,10 @@ final class GuestJobTracker: @unchecked Sendable {
                 current.runInfo = values
                 return .runInfo(values)
             }
+        }
+        if text == Self.listeningLine {
+            lock.withLock { current.isListening = true }
+            return nil
         }
         switch OutputParser.jobEvent(in: line) {
         case .started(let name):

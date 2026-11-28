@@ -71,6 +71,7 @@ import Foundation
     func finishOnce() throws {
         let history = makeHistory()
         history.begin(runnerID: runner, vmID: "aaaaaa", at: clock.now())
+        history.jobStarted(runnerID: runner, vmID: "aaaaaa", name: "build")
         history.finish(runnerID: runner, vmID: "aaaaaa", result: .failed, at: clock.now())
         let writes = store.saveCount
         clock.advance(by: 60)
@@ -140,5 +141,29 @@ import Foundation
         makeHistory(store).loadAll(runnerIDs: [runner, "no-history"])
 
         #expect(store.load(runnerID: runner).first?.result == .unknown)
+    }
+
+    @Test("a record still Waiting at load is dropped, not made Unknown, and the store is rewritten")
+    func waitingDroppedAtLoad() {
+        func record(_ id: String, _ result: JobHistoryResult) -> JobHistoryRecord {
+            JobHistoryRecord(
+                id: id, jobName: nil, workflowName: nil, repository: nil, runID: nil, runAttempt: nil,
+                result: result, startedAt: clock.now(), finishedAt: nil, failureMessage: nil
+            )
+        }
+        let store = InMemoryJobHistoryStore([runner: [record("aaaaaa", .waiting), record("bbbbbb", .running), record("cccccc", .succeeded)]])
+
+        let loaded = makeHistory(store).records(for: runner)
+
+        #expect(loaded.map(\.id) == ["cccccc", "bbbbbb"])
+        #expect(loaded.first { $0.id == "bbbbbb" }?.result == .unknown)
+        #expect(store.load(runnerID: runner).map(\.id) == ["bbbbbb", "cccccc"])
+    }
+
+    @Test("a record saved by 2.9.0 still decodes")
+    func oldRecordsDecode() throws {
+        let json = #"{"id":"aaaaaa","result":"didNotStart","startedAt":0,"failureMessage":"x"}"#
+        let record = try JSONDecoder().decode(JobHistoryRecord.self, from: Data(json.utf8))
+        #expect(record.result == .didNotStart)
     }
 }

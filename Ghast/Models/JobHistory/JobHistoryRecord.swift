@@ -2,6 +2,9 @@ import Foundation
 
 enum JobHistoryResult: String, Codable, Sendable, Equatable {
     case succeeded, failed, cancelled, running, didNotStart, unknown
+    /// The VM is up and no job has printed `Running job:` yet. Added in 2.9.1; files saved by
+    /// 2.9.0 never hold it, and `JobHistory` drops it at load.
+    case waiting
 }
 
 /// One job a VM runner ran, or tried to run, kept on disk by `JobHistory`.

@@ -179,7 +179,7 @@ struct FixtureDataTests {
 
         let records = fixture.appDependencies.jobHistory.records(for: runner.id)
 
-        #expect(Set(records.map(\.result)) == [.succeeded, .failed, .cancelled, .running, .didNotStart, .unknown])
+        #expect(Set(records.map(\.result)) == [.succeeded, .failed, .cancelled, .running, .didNotStart, .unknown, .waiting])
         #expect(records.map(\.startedAt) == records.map(\.startedAt).sorted(by: >))
         #expect(records.first { $0.result == .running }?.startedAt == now.addingTimeInterval(-180))
         #expect(records.first { $0.result == .didNotStart }?.failureMessage?.isEmpty == false)
