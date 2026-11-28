@@ -57,3 +57,12 @@ A VM runner runs one job per throwaway VM. Ghast reads each job's name and resul
 - A local log per job.
 - Using the scale-set JobStarted/JobCompleted messages (the REST fallback has none, and the guest already has what's needed).
 - Filtering and search.
+
+## Amendment 2026-11-28: waiting VMs (2.9.1)
+
+Seen on Dionysus on 2.9.0: a VM booted for a job that then went to another Mac sat at `Listening for Jobs`, and its row read **Running** with no job name.
+
+- **Waiting row:** a record whose VM has booted but hasn't printed `Running job:` yet shows **Waiting for job** (its own symbol, neutral colour, no duration), with no name or link. It becomes Running at `Running job:`, as before.
+- **No job, no row:** a VM that ends without ever starting a job leaves no row, however it ends: demand going away, Stop, quit, crash, or a clean exit. Didn't start stays only for failures *before* the guest is running (pull, clone, boot, registration, guest script).
+- **At launch:** a saved record still waiting is dropped, not turned into Unknown. Running still becomes Unknown.
+- **Tests:** a lifecycle test for waiting → stopped (no record), waiting → crash (no record), and waiting → started → Succeeded; a store/load test where a waiting record is dropped at load; the fixture and the `vmJobs` snapshot gain a Waiting row.
