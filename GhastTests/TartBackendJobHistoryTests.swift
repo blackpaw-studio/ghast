@@ -185,7 +185,25 @@ struct TartBackendJobHistoryTests {
         #expect(records(h, runner).isEmpty)
     }
 
-    @Test("a waiting VM whose runner crashes leaves no row")
+    @Test("a non-zero exit before the runner listened is a Didn't start row with the exit's error")
+    func exitBeforeListening() async throws {
+        let h = TartHarness()
+        defer { h.cleanup() }
+        let runner = h.addRunner()
+        let vm = h.vmName(runner, iteration: 1)
+
+        try await h.service.startRunner(id: runner.id)
+        #expect(await h.settled { h.cli.jobsStarted == 1 })
+        h.cli.endJob(vm, code: 3)
+        #expect(await h.settled { records(h, runner).first?.result == .didNotStart })
+        await h.service.stopRunner(id: runner.id)
+
+        let record = try #require(records(h, runner).first)
+        #expect(record.failureMessage == "Error: \(TartBackendError.runnerExited(3).localizedDescription)")
+        #expect(records(h, runner).count == 1)
+    }
+
+    @Test("a waiting VM whose runner crashes after it listened leaves no row")
     func waitingThenCrash() async throws {
         let h = TartHarness()
         defer { h.cleanup() }
@@ -195,6 +213,7 @@ struct TartBackendJobHistoryTests {
         try await h.service.startRunner(id: runner.id)
         #expect(await h.settled { h.cli.jobsStarted == 1 })
         #expect(await h.settled { records(h, runner).first?.result == .waiting })
+        h.cli.emitGuestLine(vm, "\(stamp) Listening for Jobs")
         h.cli.endJob(vm, code: 3)
         #expect(await h.settled { h.log.all.contains("delete \(vm)") })
         await h.service.stopRunner(id: runner.id)
