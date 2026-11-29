@@ -6,9 +6,10 @@ import Foundation
     let api = MockGitHubAPIService()
     let sleeper = ManualSleeper()
     let demand = DemandRecorder()
+    let clock = FakeClock()
 
     private func makeSource() -> RESTPollingDemandSource {
-        RESTPollingDemandSource(repo: "octo/ghast", runnerName: "Mac-VM", api: api, sleeper: sleeper.sleeper)
+        RESTPollingDemandSource(repo: "octo/ghast", runnerName: "Mac-VM", api: api, sleeper: sleeper.sleeper, clock: clock)
     }
 
     private func job(_ id: Int, _ status: String, _ labels: [String]) -> GitHubWorkflowJob {
@@ -103,5 +104,26 @@ import Foundation
         #expect(request.runnerGroupID == 1)
         #expect(request.labels == ["Mac-VM", "self-hosted", "macOS", "ARM64"])
         #expect(request.workFolder == "_work")
+    }
+
+    @Test("a rate limit waits until the reset instead of polling every 15 s, and logs it once")
+    func backsOffUntilReset() async throws {
+        let reset = clock.now().addingTimeInterval(300)
+        api.workflowError = GitHubAPIError.rateLimited(status: 403, retryAfter: nil, resetAt: reset)
+        let source = makeSource()
+        let task = Task { try await source.run(demand.context) }
+        while sleeper.requested.isEmpty { await Task.yield() }
+
+        #expect(sleeper.requested == [.seconds(300)])
+        #expect(demand.values.isEmpty)
+        #expect(demand.logs == ["GitHub rate limit reached; polling resumes at \(GitHubAPIError.resumeTimeText(reset))"])
+
+        sleeper.wakeAll()
+        while demand.values.isEmpty { await Task.yield() }
+        task.cancel()
+        sleeper.wakeAll()
+        _ = await task.result
+
+        #expect(demand.logs.count == 1)
     }
 }
