@@ -206,6 +206,34 @@ final class StateLog {
         #expect(store.token == nil)
     }
 
+    @Test func failedKeychainDeleteKeepsUserSignedInAndReportsError() async {
+        let store = InMemoryTokenStore(token: "gho_abc")
+        store.deleteError = TokenStoreError.keychain(errSecInteractionNotAllowed)
+        let service = makeService(FakeDeviceFlowClient(polls: [.token("gho_abc")]), store: store)
+        await service.signIn()
+
+        service.signOut()
+
+        #expect(service.isAuthenticated)
+        #expect(service.currentUser != nil)
+        #expect(service.signInState == .signedIn)
+        #expect(service.signOutError != nil)
+    }
+
+    @Test func successfulSignOutClearsEarlierSignOutError() async {
+        let store = InMemoryTokenStore(token: "gho_abc")
+        store.deleteError = TokenStoreError.keychain(errSecInteractionNotAllowed)
+        let service = makeService(FakeDeviceFlowClient(polls: [.token("gho_abc")]), store: store)
+        await service.signIn()
+        service.signOut()
+        store.deleteError = nil
+
+        service.signOut()
+
+        #expect(!service.isAuthenticated)
+        #expect(service.signOutError == nil)
+    }
+
     @Test func tokenIsHandedToCompletionStep() async {
         var received: String?
         let service = makeService(FakeDeviceFlowClient(polls: [.token("gho_abc")])) { token in
