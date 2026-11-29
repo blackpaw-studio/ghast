@@ -76,26 +76,11 @@ class GitHubAuthService: GitHubAuthServiceProtocol {
         // This prevents the login screen flash without triggering keychain access
     }
 
-    /// Check if the app is running in a test environment
-    private func isRunningTests() -> Bool {
-        return NSClassFromString("XCTest") != nil ||
-               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-    }
-    
     func checkStoredAuthentication() async {
         defer { isCheckingStoredAuth = false }
-        
-        // Skip keychain access during tests
-        if isRunningTests() {
-            #if DEBUG
-            print("🔐 OAuth: Test mode detected - skipping stored auth check")
-            #endif
-            return
-        }
-        
         await checkExistingAuth()
     }
-    
+
     /// Runs the whole Device Flow. Returns when sign-in succeeds, fails or is cancelled;
     /// the outcome is published through `signInState`. Calling again (Try again)
     /// cancels any run in flight and requests a fresh code.

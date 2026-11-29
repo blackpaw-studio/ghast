@@ -43,11 +43,9 @@ final class OAuthFlowIntegrationTests: XCTestCase {
         XCTAssertNil(authService.currentUser)
     }
     
-    func testCheckStoredAuthenticationInTestMode() async {
-        // Test that stored auth check is skipped in test mode
+    func testCheckStoredAuthenticationWithEmptyStoreStaysSignedOut() async {
         await authService.checkStoredAuthentication()
         
-        // Should remain unauthenticated since we're in test mode
         XCTAssertFalse(authService.isAuthenticated)
         XCTAssertFalse(authService.isCheckingStoredAuth)
     }

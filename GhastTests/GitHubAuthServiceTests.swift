@@ -28,13 +28,21 @@ final class GitHubAuthServiceTests: XCTestCase {
     
     // MARK: - Stored Authentication Tests
     
-    func testCheckStoredAuthenticationInTestMode() async {
-        // In test mode, should skip keychain access
+    func testCheckStoredAuthenticationWithNoTokenStaysSignedOut() async {
         await authService.checkStoredAuthentication()
         
         XCTAssertFalse(authService.isCheckingStoredAuth)
         XCTAssertFalse(authService.isAuthenticated)
         XCTAssertNil(authService.currentUser)
+    }
+
+    func testCheckStoredAuthenticationRestoresStoredToken() async {
+        let service = GitHubAuthService(apiService: apiService, tokenStore: InMemoryTokenStore(token: "stored-token"))
+        
+        await service.checkStoredAuthentication()
+        
+        XCTAssertFalse(service.isCheckingStoredAuth)
+        XCTAssertTrue(service.isAuthenticated)
     }
     
     func testStoredTokenIsHandedToInjectedAPIService() async {
@@ -87,23 +95,5 @@ final class GitHubAuthServiceTests: XCTestCase {
         XCTAssertEqual(authService.currentUser?.login, "simulateduser")
         XCTAssertFalse(authService.isLoading)
         XCTAssertFalse(authService.isAuthenticating)
-    }
-    
-    // MARK: - Test Environment Detection
-    
-    func testIsRunningTests() {
-        // Since we're in a test environment, this should return true
-        // We can't directly test the private method, but we can verify behavior
-        
-        // checkStoredAuthentication should skip keychain access in tests
-        let expectation = XCTestExpectation(description: "Check stored auth completes quickly")
-        
-        Task {
-            await authService.checkStoredAuthentication()
-            expectation.fulfill()
-        }
-        
-        // Should complete almost immediately in test mode
-        wait(for: [expectation], timeout: 0.1)
     }
 }
