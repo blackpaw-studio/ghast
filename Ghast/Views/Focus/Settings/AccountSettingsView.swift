@@ -25,12 +25,24 @@ struct AccountSettingsView: View {
         .onChange(of: authService.signInState) { _, state in
             if state == .signedIn { isGranting = false }
         }
+        .alert("Couldn’t sign out", isPresented: signOutErrorBinding) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(authService.signOutError ?? "")
+        }
         .alert("Sign out of GitHub?", isPresented: $isConfirmingSignOut) {
             Button("Sign Out", role: .destructive) { authService.signOut() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Signing out doesn’t stop or remove runners on this Mac.")
         }
+    }
+
+    private var signOutErrorBinding: Binding<Bool> {
+        Binding(
+            get: { authService.signOutError != nil },
+            set: { if !$0 { authService.signOutError = nil } }
+        )
     }
 
     @ViewBuilder

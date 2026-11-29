@@ -7,6 +7,7 @@ final class InMemoryTokenStore: TokenStore {
     private(set) var writes: [String] = []
     private(set) var deleteCount = 0
     var writeError: Error?
+    var deleteError: Error?
 
     init(token: String? = nil) { self.token = token }
 
@@ -20,6 +21,7 @@ final class InMemoryTokenStore: TokenStore {
 
     func delete() throws {
         deleteCount += 1
+        if let deleteError { throw deleteError }
         token = nil
     }
 }

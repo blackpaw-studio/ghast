@@ -29,6 +29,9 @@ class GitHubAuthService: GitHubAuthServiceProtocol {
     /// The signed-in token was granted without `admin:org` (or GitHub didn't say);
     /// organization features stay hidden until a fresh sign-in.
     private(set) var needsScopeUpgrade = false
+    /// Why the last Sign Out didn't happen (the Keychain refused to delete the token).
+    /// The user stays signed in while this is set; cleared by the next successful sign-out.
+    var signOutError: String?
 
     /// Derived from `signInState` for views that only need "is a sign-in in flight".
     var isLoading: Bool { isAuthenticating }
@@ -152,19 +155,24 @@ class GitHubAuthService: GitHubAuthServiceProtocol {
         return .network(error.localizedDescription)
     }
 
+    /// Deletes the stored token first; only if that works does the app forget the user.
+    /// A token that outlives a "signed out" session would silently sign back in on relaunch.
     func signOut() {
         cancelSignIn()
-        isAuthenticated = false
-        currentUser = nil
-        needsScopeUpgrade = false
-        signInState = .idle
         do {
             try tokenStore.delete()
         } catch {
             Self.logger.error("Failed to delete stored token: \(String(describing: error), privacy: .public)")
+            signOutError = "Ghast couldn’t remove your GitHub token from the Keychain, so you’re still signed in. \(error)"
+            return
         }
+        signOutError = nil
+        isAuthenticated = false
+        currentUser = nil
+        needsScopeUpgrade = false
+        signInState = .idle
     }
-    
+
     /// Marks the user signed in. A missing scopes header counts as lacking `admin:org`.
     private func apply(_ authenticated: AuthenticatedUser) {
         currentUser = authenticated.user
