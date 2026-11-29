@@ -56,10 +56,12 @@ final class RESTPollingDemandSource: JobDemandSource {
         }
     }
 
-    /// Sleeps until `resume` (instead of polling into the limit) after one runner-log line.
+    /// Sleeps until `resume` (instead of polling into the limit) after one runner-log line, but
+    /// never less than one poll interval, so a reset already past (or a clock ahead of
+    /// GitHub's) can't turn the loop into a hot spin.
     private func waitOutRateLimit(until resume: Date, context: DemandRunContext) async throws {
         context.onLog("GitHub rate limit reached; polling resumes at \(GitHubAPIError.resumeTimeText(resume))")
-        try await sleeper(.seconds(max(0, resume.timeIntervalSince(clock.now()))))
+        try await sleeper(max(interval, .seconds(resume.timeIntervalSince(clock.now()))))
     }
 
     /// One pass over the runs and their jobs.
