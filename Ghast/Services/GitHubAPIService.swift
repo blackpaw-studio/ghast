@@ -13,10 +13,14 @@ final class GitHubAPIService: GitHubAPIServiceProtocol {
     private static let logger = Logger(subsystem: "net.evancoleman.ghast", category: "api")
 
     private var accessToken: String?
-    private let transport: any HTTPTransport
+    private let executor: GitHubRequestExecutor
 
-    init(transport: any HTTPTransport = URLSessionTransport()) {
-        self.transport = transport
+    init(
+        transport: any HTTPTransport = URLSessionTransport(),
+        clock: any AppClock = SystemClock(),
+        sleeper: @escaping Sleeper = { try await Task.sleep(for: $0) }
+    ) {
+        self.executor = GitHubRequestExecutor(transport: transport, clock: clock, sleeper: sleeper)
     }
 
     func setAccessToken(_ token: String) {
@@ -117,15 +121,8 @@ final class GitHubAPIService: GitHubAPIServiceProtocol {
     private func conditional<Page: Decodable & Sendable>(path: String, query: [URLQueryItem], etag: String?) async throws -> Conditional<Page> {
         var request = makeRequest(method: "GET", path: path, query: query)
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
-        let (data, response): (Data, HTTPURLResponse)
-        do {
-            (data, response) = try await transport.send(request)
-        } catch {
-            if error.isCancellation { throw error }
-            throw GitHubAPIError.networkError(error)
-        }
+        let (data, response) = try await executor.execute(request, accepting: [304])
         if response.statusCode == 304 { return .notModified }
-        guard (200..<300).contains(response.statusCode) else { throw Self.error(for: response) }
         return .fresh(try Self.decode(data), etag: response.value(forHTTPHeaderField: "ETag"))
     }
 
@@ -179,9 +176,9 @@ final class GitHubAPIService: GitHubAPIServiceProtocol {
                 while next < pages.count, next - results.count < Self.maxConcurrentPages {
                     let page = pages[next]
                     let request = pageRequest(path: path, query: query, page: page)
-                    let transport = transport
+                    let executor = executor
                     group.addTask {
-                        let (data, _) = try await Self.perform(request, on: transport)
+                        let (data, _) = try await executor.execute(request)
                         let decoded: Page = try Self.decode(data)
                         return (page, decoded)
                     }
@@ -278,53 +275,10 @@ final class GitHubAPIService: GitHubAPIServiceProtocol {
         }
     }
 
-    /// Sends the request and returns the body and response of a 2xx reply. Cancellation
-    /// passes through untouched so callers can tell it apart from a failure.
+    /// Sends the request and returns the body and response of a 2xx reply.
     @discardableResult
     private func perform(_ request: URLRequest) async throws -> (data: Data, response: HTTPURLResponse) {
-        try await Self.perform(request, on: transport)
-    }
-
-    private nonisolated static func perform(
-        _ request: URLRequest,
-        on transport: any HTTPTransport
-    ) async throws -> (data: Data, response: HTTPURLResponse) {
-        let data: Data
-        let response: HTTPURLResponse
-        do {
-            (data, response) = try await transport.send(request)
-        } catch {
-            if error.isCancellation { throw error }
-            throw GitHubAPIError.networkError(error)
-        }
-        guard (200..<300).contains(response.statusCode) else {
-            throw Self.error(for: response)
-        }
-        return (data, response)
-    }
-
-    /// A 403 or 429 is a rate limit when GitHub says when to come back: `Retry-After`
-    /// (secondary limits), or `X-RateLimit-Reset` once `X-RateLimit-Remaining` is 0. A 429
-    /// is always one.
-    private nonisolated static func error(for response: HTTPURLResponse) -> GitHubAPIError {
-        let status = response.statusCode
-        guard status == 403 || status == 429 else { return error(forStatus: status) }
-        let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
-        let exhausted = response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0"
-        let resetAt = exhausted
-            ? response.value(forHTTPHeaderField: "X-RateLimit-Reset").flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
-            : nil
-        guard status == 429 || retryAfter != nil || resetAt != nil else { return error(forStatus: status) }
-        return .rateLimited(status: status, retryAfter: retryAfter, resetAt: resetAt)
-    }
-
-    private nonisolated static func error(forStatus status: Int) -> GitHubAPIError {
-        switch status {
-        case 401: .unauthorized
-        case 404: .notFound
-        case 500...599: .serverError(status)
-        default: .httpStatus(status)
-        }
+        try await executor.execute(request)
     }
 }
 

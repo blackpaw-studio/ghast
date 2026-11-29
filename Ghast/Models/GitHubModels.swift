@@ -150,7 +150,8 @@ enum GitHubAPIError: Error, LocalizedError, Sendable {
     /// The API service was never injected (see `UnconfiguredGitHubAPIService`).
     case notConfigured
     /// GitHub's primary or secondary rate limit (403 or 429). `retryAfter` comes from
-    /// `Retry-After`; `resetAt` from `X-RateLimit-Reset` when `X-RateLimit-Remaining` is 0.
+    /// `Retry-After`. `resetAt` is when requests may resume: `Retry-After` resolved against the
+    /// clock at the reply, else `X-RateLimit-Reset` when `X-RateLimit-Remaining` is 0.
     case rateLimited(status: Int, retryAfter: TimeInterval?, resetAt: Date?)
     
     var errorDescription: String? {
@@ -175,16 +176,22 @@ enum GitHubAPIError: Error, LocalizedError, Sendable {
             return "Failed to decode response: \(error.localizedDescription)"
         case .notConfigured:
             return "GitHub API service is not configured"
-        case .rateLimited:
-            return "GitHub's rate limit was reached. Ghast will try again later."
+        case let .rateLimited(_, _, resetAt):
+            guard let resetAt else { return "GitHub's rate limit was reached. Ghast will try again later." }
+            return "GitHub's rate limit was reached. Ghast will try again at \(Self.resumeTimeText(resetAt))."
         }
+    }
+
+    /// A clock time for a resume date ("8:45 PM"), in the user's locale.
+    static func resumeTimeText(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
     }
 
     /// When a rate-limited request may be retried; nil for any other error. Without either
     /// header GitHub asks clients to wait at least a minute.
     func retryDate(now: Date) -> Date? {
         guard case let .rateLimited(_, retryAfter, resetAt) = self else { return nil }
-        return retryAfter.map { now.addingTimeInterval($0) } ?? resetAt ?? now.addingTimeInterval(Self.defaultRateLimitWait)
+        return resetAt ?? retryAfter.map { now.addingTimeInterval($0) } ?? now.addingTimeInterval(Self.defaultRateLimitWait)
     }
 
     static let defaultRateLimitWait: TimeInterval = 60

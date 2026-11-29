@@ -239,10 +239,10 @@ struct AppDependencies {
     }
 
     static func live(updater: SPUUpdater, updateEvents: SparkleUpdateEvents) -> AppDependencies {
-        let apiService = GitHubAPIService()
         let clock = SystemClock()
-        let launcher = ProcessRunnerLauncher()
         let sleeper: Sleeper = { try await Task.sleep(for: $0) }
+        let apiService = GitHubAPIService(clock: clock, sleeper: sleeper)
+        let launcher = ProcessRunnerLauncher()
         let demandSources = DemandSourceFactory(
             api: apiService,
             transport: URLSessionTransport(),
