@@ -39,7 +39,8 @@ struct DemandSourceFactory: JobDemandSourceMaking {
         switch runner.scope {
         case let .repository(fullName):
             let sleeper = sleeper
-            fallback = { RESTPollingDemandSource(repo: fullName, runnerName: runner.name, api: api, sleeper: sleeper) }
+            let clock = clock
+            fallback = { RESTPollingDemandSource(repo: fullName, runnerName: runner.name, api: api, sleeper: sleeper, clock: clock) }
         case .organization:
             fallback = nil
         }

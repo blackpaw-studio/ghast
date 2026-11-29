@@ -16,6 +16,7 @@ final class RESTPollingDemandSource: JobDemandSource {
     private let api: any GitHubAPIServiceProtocol
     private let sleeper: Sleeper
     private let interval: Duration
+    private let clock: any AppClock
 
     private struct Cached<Value> {
         let value: Value
@@ -30,22 +31,37 @@ final class RESTPollingDemandSource: JobDemandSource {
         runnerName: String,
         api: any GitHubAPIServiceProtocol,
         sleeper: @escaping Sleeper,
-        interval: Duration = RESTPollingDemandSource.pollInterval
+        interval: Duration = RESTPollingDemandSource.pollInterval,
+        clock: any AppClock = SystemClock()
     ) {
         self.repo = repo
         self.runnerName = runnerName
         self.api = api
         self.sleeper = sleeper
         self.interval = interval
+        self.clock = clock
     }
 
     func run(_ context: DemandRunContext) async throws {
         context.onQueue(.noQueue)
         while true {
             try Task.checkCancellation()
-            context.onDemand(try await poll())
-            try await sleeper(interval)
+            do {
+                context.onDemand(try await poll())
+                try await sleeper(interval)
+            } catch let error as GitHubAPIError {
+                guard let resume = error.retryDate(now: clock.now()) else { throw error }
+                try await waitOutRateLimit(until: resume, context: context)
+            }
         }
+    }
+
+    /// Sleeps until `resume` (instead of polling into the limit) after one runner-log line, but
+    /// never less than one poll interval, so a reset already past (or a clock ahead of
+    /// GitHub's) can't turn the loop into a hot spin.
+    private func waitOutRateLimit(until resume: Date, context: DemandRunContext) async throws {
+        context.onLog("GitHub rate limit reached; polling resumes at \(GitHubAPIError.resumeTimeText(resume))")
+        try await sleeper(max(interval, .seconds(resume.timeIntervalSince(clock.now()))))
     }
 
     /// One pass over the runs and their jobs.

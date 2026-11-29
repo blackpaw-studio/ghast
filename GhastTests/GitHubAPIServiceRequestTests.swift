@@ -12,7 +12,7 @@ import Foundation
 
     func makeService(_ replies: [FakeTransport.Reply], token: String? = "tok") -> (GitHubAPIService, FakeTransport) {
         let transport = FakeTransport(replies)
-        let service = GitHubAPIService(transport: transport)
+        let service = GitHubAPIService(transport: transport, sleeper: InstantSleeper().sleeper)
         if let token { service.setAccessToken(token) }
         return (service, transport)
     }
@@ -273,13 +273,13 @@ import Foundation
     }
 
     @Test func tooManyRequestsCarriesRetryAfter() async {
-        let (service, _) = makeService([.json("{}", status: 429, headers: ["Retry-After": "30"])])
+        let (service, _) = makeService([.json("{}", status: 429, headers: ["Retry-After": "30"]), .json("{}", status: 429, headers: ["Retry-After": "30"])])
 
         await #expect {
             try await service.fetchRepositories()
         } throws: { error in
             guard case let .rateLimited(status, retryAfter, resetAt) = error as? GitHubAPIError else { return false }
-            return status == 429 && retryAfter == 30 && resetAt == nil
+            return status == 429 && retryAfter == 30 && resetAt != nil
         }
     }
 
@@ -298,7 +298,7 @@ import Foundation
     }
 
     @Test func secondaryRateLimitForbiddenCarriesRetryAfter() async {
-        let (service, _) = makeService([.json("{}", status: 403, headers: ["Retry-After": "60", "X-RateLimit-Remaining": "4000"])])
+        let (service, _) = makeService([.json("{}", status: 403, headers: ["Retry-After": "60", "X-RateLimit-Remaining": "4000"]), .json("{}", status: 403, headers: ["Retry-After": "60", "X-RateLimit-Remaining": "4000"])])
 
         await #expect {
             try await service.fetchRepositories()
