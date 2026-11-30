@@ -26,6 +26,12 @@ final class TartBackend: RunnerBackend {
         /// How long the guest has to report its gateway for the local cache. Kept apart from the
         /// other intervals (tests tell the waits apart by duration).
         var gatewayTimeout: Duration = .seconds(12)
+        /// How long a registered VM that has not started a job may outlive the demand that
+        /// covered it before it is reaped. One long poll of the message queue (about 50 s) plus
+        /// slack: a job announced just as the count dips is reported by the next message, and a
+        /// shorter wait would tear down a VM that job was about to use. Kept apart from the
+        /// other waits (tests tell them apart by duration).
+        var idleVMGrace: Duration = .seconds(90)
 
         static let standard = Timing()
     }
@@ -188,6 +194,8 @@ final class TartBackend: RunnerBackend {
         for entry in entries.values where !entry.isShuttingDown && !entry.isAsleep {
             entry.isAsleep = true
             entry.demandTask?.cancel()
+            entry.idleReaper?.cancel()
+            entry.idleReaper = nil
             let source = entry.source
             entry.sleepRelease = Task { @MainActor in await source.close() }
             entry.queue = .released(.sleep)
@@ -262,6 +270,7 @@ final class TartBackend: RunnerBackend {
     private func forgetDemand(_ entry: OnDemandEntry) {
         entry.demand = 0
         refreshIdle(entry)
+        watchIdleVMs(entry)
     }
 
     private static func queueLogLine(_ status: JobQueueStatus) -> String? {
@@ -292,7 +301,57 @@ final class TartBackend: RunnerBackend {
             launchVM(entry, runner: runner, image: image)
         }
         refreshIdle(entry)
+        watchIdleVMs(entry)
         publish(entry)
+    }
+
+    // MARK: - Idle VMs
+
+    /// Starts the grace countdown while the demand leaves registered VMs without a job to
+    /// wait for, and cancels it once the demand covers them again. A VM idles like this when
+    /// its job is cancelled, or was another Mac's, after the VM registered; nothing else would
+    /// end it, and it holds one of the host's two VM slots.
+    private func watchIdleVMs(_ entry: OnDemandEntry) {
+        let hasIdle = isCurrent(entry) && !entry.isStopRequested && !entry.isAsleep && !entry.uncoveredIdleVMs.isEmpty
+        guard hasIdle else {
+            entry.idleReaper?.cancel()
+            entry.idleReaper = nil
+            return
+        }
+        guard entry.idleReaper == nil else { return }
+        let sleeper = sleeper, grace = timing.idleVMGrace
+        entry.idleReaper = Task { @MainActor [weak self] in
+            do { try await sleeper(grace) } catch { return }
+            await self?.reapIdleVMs(entry)
+        }
+    }
+
+    /// The grace has passed: ends the VMs the demand still does not cover, then looks again
+    /// (a VM that kept its job, or a failed deletion, may still be uncovered).
+    private func reapIdleVMs(_ entry: OnDemandEntry) async {
+        entry.idleReaper = nil
+        guard isCurrent(entry), !entry.isStopRequested, !entry.isAsleep,
+              let runner = host?.runner(id: entry.runnerID)
+        else { return }
+        for vm in entry.uncoveredIdleVMs {
+            // Demand may have come back while an earlier VM was being reaped.
+            guard entry.uncoveredIdleVMs.contains(where: { $0 === vm }) else { continue }
+            await reap(vm, entry: entry, runner: runner)
+        }
+        watchIdleVMs(entry)
+    }
+
+    /// Deletes the VM's registration first: GitHub refuses while the runner has a job, and
+    /// then the VM keeps it. Once it is gone no job can be assigned, so the guest is ended
+    /// and the VM's run takes the usual cleanup path as an abandoned one.
+    private func reap(_ vm: VMRun, entry: OnDemandEntry, runner: LocalRunner) async {
+        guard let jitRunnerID = vm.jitRunnerID else { return }
+        let failure = await Task { @MainActor in await deleteJITRunner(jitRunnerID, scope: runner.scope) }.value
+        // A job may have started while the request was out; the stream says so before the end.
+        guard failure == nil, vm.isAwaitingJob else { return }
+        vm.isReaped = true
+        log("No job is waiting for this VM any more; stopping it", runner: runner, vm: vm)
+        await endGuestGracefully(vm)
     }
 
     private func launchVM(_ entry: OnDemandEntry, runner: LocalRunner, image: String) {
@@ -393,6 +452,7 @@ final class TartBackend: RunnerBackend {
         let command = TartGuestScript.command(tarball: tarball, jitConfig: jit.encodedConfig, cacheURL: cacheURL)
         let exitCode = await runGuest(cli, vm: vm, command: command, entry: entry, runner: runner)
         log("ghast: exit code=\(exitCode)", runner: runner, vm: vm)
+        if vm.isReaped { return .abandoned }
         // Demand is not lowered here: the source's next report (JobCompleted's statistics)
         // says what is still wanted. Until then a replacement VM may boot; the check before
         // registering stands it down if its job is not wanted.
@@ -786,6 +846,8 @@ final class TartBackend: RunnerBackend {
                 )
                 vm.guest = GuestRun(token: token, process: process, continuation: continuation)
                 vm.phase = .running
+                // Demand may have dropped while this VM was registering: only now is it reapable.
+                watchIdleVMs(entry)
                 publish(entry)
             } catch {
                 log("Error: \(error.localizedDescription)", runner: runner, vm: vm)
@@ -905,6 +967,7 @@ final class TartBackend: RunnerBackend {
         host?.setProcessState(.stopping(since: entry.since), id: entry.runnerID)
         entry.demandTask?.cancel()
         entry.slotRecheck?.cancel()
+        entry.idleReaper?.cancel()
         entry.preparation?.cancel()
         for vm in entry.vms {
             if vm.guest != nil {

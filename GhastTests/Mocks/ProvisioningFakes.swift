@@ -161,6 +161,8 @@ final class FlowGitHubAPI: GitHubAPIServiceProtocol {
     var deleteError: Error?
     /// GitHub runner ids whose deletion fails (all others succeed), for one-bad-apple cases.
     var failingDeleteIDs: Set<Int> = []
+    /// GitHub runner ids whose deletion GitHub refuses with 422, as it does a runner that has a job.
+    var busyDeleteIDs: Set<Int> = []
     var runnersError: Error?
     var runners: [RunnerScope: [GitHubRunner]] = [:]
     var runnerGroups: [String: [GitHubRunnerGroup]] = [:]
@@ -206,6 +208,7 @@ final class FlowGitHubAPI: GitHubAPIServiceProtocol {
         if failsWhenCancelled, Task.isCancelled { throw CancellationError() }
         log.append("delete \(runnerId) \(scope.displayName)")
         if failingDeleteIDs.contains(runnerId) { throw GitHubAPIError.serverError(500) }
+        if busyDeleteIDs.contains(runnerId) { throw GitHubAPIError.httpStatus(422) }
         if let deleteError { throw deleteError }
     }
 

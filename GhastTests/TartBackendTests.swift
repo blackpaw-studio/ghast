@@ -6,6 +6,34 @@ import Foundation
 /// source and a sleeper that only yields, so a VM run takes microseconds and no process
 /// starts. Each started runner reports a demand of `initialDemand` (1 by default) at once.
 /// The VM budget's re-check never fires by time: only a VM exit wakes a waiting runner.
+/// Lets one `wait()` through per `release()`; a cancelled waiter throws.
+actor PermitGate {
+    private var permits = 0
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
+
+    func wait() async throws {
+        if permits > 0 {
+            permits -= 1
+            return
+        }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiters.append((id, $0)) }
+        } onCancel: {
+            Task { await self.cancel(id) }
+        }
+    }
+
+    func release() {
+        if waiters.isEmpty { permits += 1 } else { waiters.removeFirst().continuation.resume() }
+    }
+
+    private func cancel(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
+}
+
 @MainActor
 final class TartHarness {
     static let image = "ghcr.io/cirruslabs/macos-tahoe-base:latest"
@@ -47,6 +75,9 @@ final class TartHarness {
     let history: JobHistory
     /// Holds the gateway lookup's deadline until a test opens it.
     let gatewayDeadline = HoldGate()
+    /// Holds each idle-VM grace wait until a test lets one pass, so a demand dip never reaps a
+    /// VM the test did not mean to (the grace never passes by itself).
+    let idleGrace = PermitGate()
 
     init(
         entries: [TartVMEntry]? = nil,
@@ -69,6 +100,7 @@ final class TartHarness {
         let recheck = timing.slotRecheckInterval
         let power = power
         let gatewayTimeout = timing.gatewayTimeout, gatewayDeadline = gatewayDeadline
+        let idleVMGrace = timing.idleVMGrace, idleGrace = idleGrace
         let history = JobHistory(store: historyStore, clock: clock)
         let backend = TartBackend(
             cliProvider: { cli },
@@ -80,12 +112,17 @@ final class TartHarness {
             logAppender: lines,
             clock: clock,
             sleeper: { duration in
-                sleeps.record(duration)
+                // The idle-VM grace is not a backoff: keep it out of the log the retry tests compare.
+                if duration != idleVMGrace { sleeps.record(duration) }
                 if duration == gatewayTimeout {
                     try await gatewayDeadline.wait()
                     return
                 }
                 if duration == recheck { try await HoldGate().wait() }
+                if duration == idleVMGrace {
+                    try await idleGrace.wait()
+                    return
+                }
                 await Task.yield()
             },
             makeID: { ids.next() },
