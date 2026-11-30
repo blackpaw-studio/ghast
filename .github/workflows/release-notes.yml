@@ -27,6 +27,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Embed notes in appcast
+        id: embed
         run: |
           mkdir -p work
           if ! gh release view "$TAG" --json assets -q '.assets[].name' | grep -qx appcast.xml; then
@@ -35,7 +36,25 @@ jobs:
           fi
           gh release download "$TAG" -p appcast.xml -D work --clobber
           gh release view "$TAG" --json body -q .body > work/notes.md
+          cp work/appcast.xml work/appcast.original.xml
+          status=0
           Scripts/release/embed-release-notes.sh work/appcast.xml work/notes.md \
-            "https://github.com/${GH_REPO}/releases"
+            "https://github.com/${GH_REPO}/releases" || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo "Nothing to embed for $TAG; appcast left as published."
+            exit 0
+          fi
+          [ "$status" -eq 0 ] || exit "$status"
           xmllint --noout work/appcast.xml
-          gh release upload "$TAG" work/appcast.xml --clobber
+          echo "upload=true" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the original appcast
+        if: steps.embed.outputs.upload == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: appcast-original-${{ env.TAG }}
+          path: work/appcast.original.xml
+
+      - name: Replace the release appcast
+        if: steps.embed.outputs.upload == 'true'
+        run: gh release upload "$TAG" work/appcast.xml --clobber

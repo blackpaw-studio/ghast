@@ -4,7 +4,9 @@
 # Replaces <sparkle:releaseNotesLink> (and any earlier embedded notes) in the
 # single <item> with <description sparkle:format="markdown"> plus
 # <sparkle:fullReleaseNotesLink>. Idempotent; leaves the file alone when the
-# notes are empty after HTML comments are stripped.
+# notes are empty after extraction; that case exits 3 so callers can skip
+# the upload. Only the "What's New" section (up to the next "## " heading) is
+# embedded; with no such heading the whole body is used.
 set -euo pipefail
 
 if [ "$#" -ne 3 ]; then
@@ -18,15 +20,24 @@ import subprocess
 import sys
 from xml.sax.saxutils import escape
 
+EXIT_UNCHANGED = 3  # appcast left as it was (no notes to embed)
 appcast_path, notes_path, url = sys.argv[1:4]
 
 with open(notes_path, encoding="utf-8") as f:
     notes = f.read()
 notes = re.sub(r"<!--.*?-->", "", notes, flags=re.S)
+
+# Keep only the "What's New" section (heading dropped) when there is one;
+# otherwise the whole body.
+heading = re.search(r"^##[ \t]+what[\'\u2019]s new[ \t]*$", notes, flags=re.I | re.M)
+if heading:
+    rest = notes[heading.end():]
+    following = re.search(r"^## ", rest, flags=re.M)
+    notes = rest[: following.start()] if following else rest
 notes = re.sub(r"\n{3,}", "\n\n", notes).strip()
 if not notes:
     print("Release notes are empty; appcast left unchanged.")
-    sys.exit(0)
+    sys.exit(EXIT_UNCHANGED)
 if "]]>" in notes:
     sys.exit("error: release notes contain ']]>', which can't be embedded in CDATA")
 
