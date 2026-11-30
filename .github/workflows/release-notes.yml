@@ -1,0 +1,41 @@
+name: Embed Release Notes
+
+# When a draft release is published, put its notes into the appcast so
+# Sparkle's update window shows them without loading the GitHub page.
+# Run it by hand with a tag to backfill an existing release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to embed notes for (e.g. v2.9.2)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  embed:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Embed notes in appcast
+        run: |
+          mkdir -p work
+          if ! gh release view "$TAG" --json assets -q '.assets[].name' | grep -qx appcast.xml; then
+            echo "Release $TAG has no appcast.xml asset; nothing to do."
+            exit 0
+          fi
+          gh release download "$TAG" -p appcast.xml -D work --clobber
+          gh release view "$TAG" --json body -q .body > work/notes.md
+          Scripts/release/embed-release-notes.sh work/appcast.xml work/notes.md \
+            "https://github.com/${GH_REPO}/releases"
+          xmllint --noout work/appcast.xml
+          gh release upload "$TAG" work/appcast.xml --clobber
