@@ -14,8 +14,8 @@ options:
       buildPhase: resources
 
 settings:
-  MARKETING_VERSION: "2.9.1"
-  CURRENT_PROJECT_VERSION: "16"
+  MARKETING_VERSION: "2.9.2"
+  CURRENT_PROJECT_VERSION: "17"
   SWIFT_VERSION: "6.0"
   ENABLE_PREVIEWS: YES
   DEVELOPMENT_ASSET_PATHS: "\"Ghast/Preview Content\""
