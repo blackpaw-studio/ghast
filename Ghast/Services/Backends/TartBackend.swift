@@ -846,6 +846,8 @@ final class TartBackend: RunnerBackend {
                 )
                 vm.guest = GuestRun(token: token, process: process, continuation: continuation)
                 vm.phase = .running
+                // Demand may have dropped while this VM was registering: only now is it reapable.
+                watchIdleVMs(entry)
                 publish(entry)
             } catch {
                 log("Error: \(error.localizedDescription)", runner: runner, vm: vm)

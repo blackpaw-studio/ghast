@@ -90,8 +90,8 @@ struct TartBackendIdleVMTests {
         await h.service.stopRunner(id: runner.id)
     }
 
-    @Test("when GitHub already gave the registration a job, deleting it fails and the VM stays")
-    func keepsBusyVM() async throws {
+    @Test("when GitHub already gave the registration a job, deleting it fails and the VM stays", arguments: [true, false])
+    func keepsBusyVM(refusedAsBusy: Bool) async throws {
         let h = TartHarness()
         defer { h.cleanup() }
         let runner = h.addRunner()
@@ -99,7 +99,8 @@ struct TartBackendIdleVMTests {
         try await h.service.startRunner(id: runner.id)
         #expect(await h.settled { h.cli.jobsStarted == 1 })
 
-        h.api.failingDeleteIDs = [1001] // 422: the runner is running a job
+        // 422 is GitHub's answer for a runner that is running a job; any other failure also keeps the VM.
+        if refusedAsBusy { h.api.busyDeleteIDs = [1001] } else { h.api.failingDeleteIDs = [1001] }
         h.demand.source(runner)?.emit(0)
         await h.idleGrace.release()
         #expect(await h.settled { h.log.all.contains("delete 1001 acme/ghast") })
@@ -124,12 +125,15 @@ struct TartBackendIdleVMTests {
         try await h.service.startRunner(id: runner.id)
         #expect(await h.settled { h.cli.jobsStarted == 2 })
 
+        // The first VM holds a job; the second is the idle one.
+        let busy = h.vmName(runner, iteration: 1), idle = h.vmName(runner, iteration: 2)
+        startJob(h, busy)
         h.demand.source(runner)?.emit(1)
         await h.idleGrace.release()
-        #expect(await h.settled { h.log.all.filter { $0.hasPrefix("delete ghast-") }.count == 1 })
+        #expect(await h.settled { h.log.all.contains("delete \(idle)") })
         await settleQuietly()
 
-        #expect(h.log.all.filter { $0.hasPrefix("delete ghast-") }.count == 1)
+        #expect(h.log.all.filter { $0.hasPrefix("delete ghast-") } == ["delete \(idle)"])
         #expect(h.vms(runner)?.running == 1)
         await h.service.stopRunner(id: runner.id)
     }
@@ -146,6 +150,27 @@ struct TartBackendIdleVMTests {
         h.demand.source(runner)?.emitQueue(.heldElsewhere)
         await h.idleGrace.release()
         #expect(await h.settled { h.log.all.contains("delete \(vm)") })
+        await h.service.stopRunner(id: runner.id)
+    }
+
+    @Test("demand gone while the VM is still setting up its guest: the countdown starts once the guest runs")
+    func demandGoneDuringSetup() async throws {
+        let h = TartHarness(cache: FakeLocalCache())
+        defer { h.cleanup() }
+        let gate = HoldGate()
+        h.cli.routeGate = gate // the gateway lookup stalls after registration, before the guest runs
+        let runner = h.addRunner()
+        let vm = h.vmName(runner, iteration: 1)
+        try await h.service.startRunner(id: runner.id)
+        #expect(await h.settled { h.log.all.contains { $0.hasSuffix("/sbin/route -n get default") } })
+
+        h.demand.source(runner)?.emit(0)
+        await gate.open()
+        #expect(await h.settled { h.cli.jobsStarted == 1 })
+        await h.idleGrace.release()
+
+        #expect(await h.settled { h.log.all.contains("delete \(vm)") })
+        #expect(h.log.all.contains("delete 1001 acme/ghast"))
         await h.service.stopRunner(id: runner.id)
     }
 }
