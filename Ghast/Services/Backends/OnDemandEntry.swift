@@ -21,6 +21,9 @@ final class OnDemandEntry {
     /// VM exit clears this.
     var isWaitingForSlot = false
     var slotRecheck: Task<Void, Never>?
+    /// Counts down the grace period before idle VMs the demand no longer covers are reaped;
+    /// nil while every VM is covered.
+    var idleReaper: Task<Void, Never>?
     /// The image pull and runner package, shared by VMs that boot together.
     var preparation: Task<String, any Error>?
     var isPulling = false
@@ -65,6 +68,15 @@ final class OnDemandEntry {
 
     /// No VM boots until the isolation gate may be tried again.
     var isBlockedOnIsolation: Bool { isolationNotReady && !mayRecheckIsolation }
+
+    /// The registered VMs that have not started a job and that the demand does not cover:
+    /// the demand counts every wanted job, running or not, so what exceeds it is idle. Newest
+    /// first to go.
+    var uncoveredIdleVMs: [VMRun] {
+        let excess = vms.count { $0.holdsWantedJob } - demand
+        guard excess > 0 else { return [] }
+        return Array(vms.filter(\.isAwaitingJob).suffix(excess))
+    }
 }
 
 /// One VM for one job: from the boot decision to the VM's deletion.
@@ -101,6 +113,8 @@ final class VMRun {
     var tracker = GuestJobTracker()
     /// This VM's registration with the local cache, unregistered at cleanup.
     var cacheRegistration: (id: String, cache: any LocalCacheServing)?
+    /// Torn down because no job was waiting for it: its end is not a failure and leaves no row.
+    var isReaped = false
 
     init(id: String, clone: String, image: String) {
         self.id = id
@@ -110,6 +124,16 @@ final class VMRun {
 
     /// Marks this VM's lines in the runner's shared log: `[vm a1b2c3] `.
     var logPrefix: String { "[vm \(id)] " }
+
+    /// Registered and its guest running, but no job has started in it.
+    var isAwaitingJob: Bool {
+        hasClaimedJob && !isReaped && phase == .running && guest != nil && tracker.snapshot.jobName == nil
+    }
+
+    /// Takes one of the wanted jobs: registered and either waiting for its job or still running it.
+    var holdsWantedJob: Bool {
+        hasClaimedJob && !isReaped && phase != .cleaningUp && tracker.snapshot.result == nil
+    }
 }
 
 /// The guest command in flight: its process and whoever awaits its exit status.
