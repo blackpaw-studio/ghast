@@ -1,0 +1,60 @@
+name: Embed Release Notes
+
+# When a draft release is published, put its notes into the appcast so
+# Sparkle's update window shows them without loading the GitHub page.
+# Run it by hand with a tag to backfill an existing release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to embed notes for (e.g. v2.9.2)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  embed:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Embed notes in appcast
+        id: embed
+        run: |
+          mkdir -p work
+          if ! gh release view "$TAG" --json assets -q '.assets[].name' | grep -qx appcast.xml; then
+            echo "Release $TAG has no appcast.xml asset; nothing to do."
+            exit 0
+          fi
+          gh release download "$TAG" -p appcast.xml -D work --clobber
+          gh release view "$TAG" --json body -q .body > work/notes.md
+          cp work/appcast.xml work/appcast.original.xml
+          status=0
+          Scripts/release/embed-release-notes.sh work/appcast.xml work/notes.md \
+            "https://github.com/${GH_REPO}/releases" || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo "Nothing to embed for $TAG; appcast left as published."
+            exit 0
+          fi
+          [ "$status" -eq 0 ] || exit "$status"
+          xmllint --noout work/appcast.xml
+          echo "upload=true" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the original appcast
+        if: steps.embed.outputs.upload == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: appcast-original-${{ env.TAG }}
+          path: work/appcast.original.xml
+
+      - name: Replace the release appcast
+        if: steps.embed.outputs.upload == 'true'
+        run: gh release upload "$TAG" work/appcast.xml --clobber
