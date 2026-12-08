@@ -318,6 +318,8 @@ struct RunnerDisplayStatusTests {
         #expect(status(OnDemandState(since: since, queue: .noQueue)) == .onDemand(.waitingForJobs(.noQueue)))
         #expect(status(OnDemandState(since: since, queue: .heldElsewhere)) == .onDemand(.standingBy))
         #expect(status(OnDemandState(since: since, queue: .released(.handoff))) == .onDemand(.handingOff))
+        #expect(status(OnDemandState(since: since, queue: .takingOver)) == .onDemand(.takingOver))
+        #expect(status(OnDemandState(since: since, queue: .released(.takeover))) == .onDemand(.handingOff))
         #expect(status(OnDemandState(since: since, queue: .released(.sleep))) == .onDemand(.connecting))
         #expect(status(OnDemandState(since: since, booting: 1, queue: .holding)) == .onDemand(.booting))
         #expect(status(OnDemandState(since: since, booting: 1, running: 1, queue: .holding)) == .onDemand(.running(1)))
@@ -335,6 +337,7 @@ struct RunnerDisplayStatusTests {
         (.waitingForJobs(.noQueue), "Waiting for jobs", "No job queue (polling GitHub) · no VM runs until a job asks for this runner", "Waiting for jobs · blackpaw-studio", false),
         (.standingBy, "Standing by", "Another Mac has the queue · this Mac takes over if it sleeps or quits", "Standing by · blackpaw-studio", false),
         (.handingOff, "Handing off the queue…", "Handing the queue to the primary Mac…", "Handing off the queue…", true),
+        (.takingOver, "Taking over the job queue…", "Waiting for the other Mac to hand over the queue", "Taking over the job queue…", true),
         (.connecting, "Connecting…", "Connecting to GitHub…", "Connecting…", true),
         (.booting, "Booting for a queued job", "Starting a fresh virtual machine…", "Booting for a queued job", true),
         (.running(1), "1 job running", "Each job runs in its own VM, deleted when the job ends", "1 job running", false),

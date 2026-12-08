@@ -54,7 +54,6 @@ struct MenuBarMenuModelTests {
         (.cleaningUp, .hollow, "Cleaning up", true),
         (.onDemand(.waitingForJobs(.thisMac)), .idle, "Waiting", true),
         (.onDemand(.waitingForJobs(.noQueue)), .idle, "Waiting", true),
-        (.onDemand(.standingBy), .standby, "Standing by", true),
         (.onDemand(.handingOff), .standby, "Handing off", true),
         (.onDemand(.connecting), .hollow, "Connecting", true),
         (.onDemand(.booting), .hollow, "Booting", true),
@@ -164,5 +163,34 @@ struct MenuBarMenuModelTests {
         guard case let .runner(plainEntry)? = plain.dropFirst().first else { return }
         #expect(plainEntry.submenu == stoppedSubmenu)
         #expect(plain.contains(.command(.stopAll, isEnabled: false)))
+    }
+
+    private func entry(_ status: RunnerDisplayStatus) -> MenuBarRunnerEntry? {
+        let menu = MenuBarMenuModel.make(runners: [local("r", status)], isSignedIn: true, time: Self.time)
+        guard case let .runner(entry)? = menu.dropFirst().first else { return nil }
+        return entry
+    }
+
+    @Test("a runner standing by offers Take Over, off while it takes over")
+    func takeOverItem() throws {
+        let standingBy = try #require(entry(.onDemand(.standingBy)))
+        #expect(standingBy.dot == .standby)
+        #expect(standingBy.badge == "Standing by")
+        #expect(standingBy.submenu == [.showOutput, .separator, .takeOver(isEnabled: true), .separator, .restart, .stop])
+
+        let takingOver = try #require(entry(.onDemand(.takingOver)))
+        #expect(takingOver.dot == .hollow)
+        #expect(takingOver.badge == "Taking over")
+        #expect(takingOver.submenu == [.showOutput, .separator, .takeOver(isEnabled: false), .separator, .restart, .stop])
+    }
+
+    @Test("no Take Over without another Mac holding the queue", arguments: [
+        RunnerDisplayStatus.onDemand(.waitingForJobs(.noQueue)), .onDemand(.waitingForJobs(.thisMac)), .onDemand(.running(1)),
+        .onDemand(.handingOff), .idle, .stopped(at: nil),
+    ])
+    func noTakeOverItem(status: RunnerDisplayStatus) throws {
+        let submenu = try #require(entry(status)).submenu
+        let offersTakeOver = submenu.contains(where: { if case .takeOver = $0 { true } else { false } })
+        #expect(!offersTakeOver)
     }
 }

@@ -25,6 +25,11 @@ struct RunnerActions {
         Task { await runnerService.stopRunner(id: localID) }
     }
 
+    /// Asks the Mac holding a VM runner's job queue to let go.
+    func takeOver(_ localID: String) {
+        runnerService.takeOverQueue(id: localID)
+    }
+
     func restart(_ localID: String) {
         Task {
             await runnerService.stopRunner(id: localID)

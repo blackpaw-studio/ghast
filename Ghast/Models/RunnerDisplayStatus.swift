@@ -59,6 +59,8 @@ enum OnDemandPhase: Sendable, Equatable {
     case standingBy
     /// A standby gave the queue up so the primary Mac can take it.
     case handingOff
+    /// This Mac asked the Mac holding the queue to let go (Take Over) and waits for it.
+    case takingOver
     /// Opening the queue's session, or reopening it after sleep.
     case connecting
 
@@ -75,7 +77,8 @@ enum OnDemandPhase: Sendable, Equatable {
             switch state.queue {
             case .holding: self = .waitingForJobs(.thisMac)
             case .noQueue: self = .waitingForJobs(.noQueue)
-            case .heldElsewhere, .takingOver: self = .standingBy
+            case .heldElsewhere: self = .standingBy
+            case .takingOver: self = .takingOver
             case .released(.handoff), .released(.takeover): self = .handingOff
             case .connecting, .released(.sleep): self = .connecting
             }
@@ -91,6 +94,7 @@ enum OnDemandPhase: Sendable, Equatable {
         case .needsIsolationSetup: "Network isolation isn't set up"
         case .standingBy: "Standing by"
         case .handingOff: "Handing off the queue…"
+        case .takingOver: "Taking over the job queue…"
         case .connecting: "Connecting…"
         }
     }
@@ -163,7 +167,7 @@ enum RunnerDisplayStatus: Sendable, Equatable {
     var showsProgress: Bool {
         switch self {
         case let .pulling(progress): progress.fraction == nil
-        case .starting, .stopping, .booting, .cleaningUp, .onDemand(.booting), .onDemand(.handingOff), .onDemand(.connecting): true
+        case .starting, .stopping, .booting, .cleaningUp, .onDemand(.booting), .onDemand(.handingOff), .onDemand(.takingOver), .onDemand(.connecting): true
         case .idle, .runningJob, .stopped, .error, .offline, .remoteBusy, .onDemand, .restarting: false
         }
     }
@@ -230,6 +234,8 @@ enum RunnerDisplayStatus: Sendable, Equatable {
             return "Another Mac has the queue · this Mac takes over if it sleeps or quits"
         case .onDemand(.handingOff):
             return "Handing the queue to the primary Mac…"
+        case .onDemand(.takingOver):
+            return "Waiting for the other Mac to hand over the queue"
         case .onDemand(.connecting):
             return "Connecting to GitHub…"
         case .onDemand(.booting):
@@ -262,7 +268,7 @@ enum RunnerDisplayStatus: Sendable, Equatable {
         case let .onDemand(phase):
             switch phase {
             case .waitingForJobs, .standingBy: return "\(phase.title) · \(detail)"
-            case .booting, .running, .waitingForSlot, .needsIsolationSetup, .handingOff, .connecting: return phase.title
+            case .booting, .running, .waitingForSlot, .needsIsolationSetup, .handingOff, .takingOver, .connecting: return phase.title
             }
         }
     }

@@ -16,6 +16,8 @@ enum MenuBarSubmenuItem: Sendable, Equatable {
     case start
     case stop
     case restart
+    /// Take Over: ask the Mac holding the job queue to let go; off while a take-over runs.
+    case takeOver(isEnabled: Bool)
 }
 
 struct MenuBarRunnerEntry: Sendable, Equatable {
@@ -83,6 +85,8 @@ enum MenuBarMenuModel {
 
     private static func submenu(for status: RunnerDisplayStatus) -> [MenuBarSubmenuItem] {
         switch status {
+        case .onDemand(.standingBy): [.showOutput, .separator, .takeOver(isEnabled: true), .separator, .restart, .stop]
+        case .onDemand(.takingOver): [.showOutput, .separator, .takeOver(isEnabled: false), .separator, .restart, .stop]
         case .restarting, .error(_, _, holdsRunIntent: true): [.showOutput, .separator, .start, .stop]
         default: isRunning(status) ? [.showOutput, .separator, .restart, .stop] : [.showOutput, .separator, .start]
         }
@@ -136,6 +140,7 @@ enum MenuBarMenuModel {
         case .onDemand(.needsIsolationSetup): return "Needs setup"
         case .onDemand(.standingBy): return "Standing by"
         case .onDemand(.handingOff): return "Handing off"
+        case .onDemand(.takingOver): return "Taking over"
         case .onDemand(.connecting): return "Connecting"
         }
     }
