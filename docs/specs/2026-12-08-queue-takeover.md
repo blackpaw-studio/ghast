@@ -25,7 +25,7 @@ GitHub doesn't help: a 409 on session create carries no session id, and there's 
 2. **Holder** sees a new `requestId` (one it hasn't acted on, judged by its own memory rather than timestamps, so clocks don't matter):
    - If no VM is waiting for a job (`VMRun.isAwaitingJob` is false for every VM), it releases at once.
    - Otherwise it releases as soon as none is. VMs that are running jobs are left alone, as on sleep.
-   - Release means: delete the session, log `Handing the job queue to <requester>`, then take the existing `.released(.handoff)` path with its 30 s handoff window, after which normal 409 retries resume.
+   - Release means: delete the session, log `Handing the job queue to <requester>`, then report `.released(.takeover)` and wait the same 30 s handoff window as `.released(.handoff)`, after which normal 409 retries resume.
    - A request seen more than `takeoverTimeout` after the holder first saw it is dropped (stale variable).
 3. **Errors:** a failed write (403, network) shows the note `Couldn't ask the other Mac: <reason>` and stays `heldElsewhere`. A failed holder poll is logged once per failure streak and otherwise ignored. A 404 means no request.
 4. **REST fallback** (`noQueue`): Take Over isn't offered.
