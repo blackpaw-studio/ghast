@@ -21,6 +21,8 @@ enum QueueReleaseReason: Sendable, Equatable {
     case sleep
     /// A standby gave the queue up so a primary can take it.
     case handoff
+    /// Another Mac asked for the queue (Take Over).
+    case takeover
 }
 
 /// Whether this Mac holds the scale set's job queue.
@@ -31,6 +33,9 @@ enum JobQueueStatus: Sendable, Equatable {
     case holding
     /// Another Mac has the session (the service answered 409); retrying.
     case heldElsewhere
+    /// This Mac asked the holder to let go and retries quickly until it does or the ask
+    /// times out.
+    case takingOver
     /// This Mac gave the session up on purpose.
     case released(QueueReleaseReason)
     /// The runner polls the REST API: no session, so no queue.

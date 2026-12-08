@@ -29,6 +29,13 @@ protocol GitHubAPIServiceProtocol {
     func fetchWorkflowRuns(repo: String, status: String, etag: String?) async throws -> Conditional<[GitHubWorkflowRun]>
     /// The first page (100) of a run's jobs, conditional like `fetchWorkflowRuns`.
     func fetchJobs(repo: String, runID: Int, etag: String?) async throws -> Conditional<[GitHubWorkflowJob]>
+    /// An Actions variable's value, conditional like `fetchWorkflowRuns`; a missing variable
+    /// is `.fresh(nil)`.
+    func fetchActionsVariable(scope: RunnerScope, name: String, etag: String?) async throws -> Conditional<String?>
+    /// Creates or overwrites an Actions variable.
+    func setActionsVariable(scope: RunnerScope, name: String, value: String) async throws
+    /// Deletes an Actions variable; already gone is fine.
+    func deleteActionsVariable(scope: RunnerScope, name: String) async throws
 }
 
 /// Inert default for the environment key: never touches the network or a token.
@@ -69,6 +76,11 @@ struct UnconfiguredGitHubAPIService: GitHubAPIServiceProtocol {
     func fetchJobs(repo: String, runID: Int, etag: String?) async throws -> Conditional<[GitHubWorkflowJob]> {
         throw unconfigured("fetchJobs")
     }
+    func fetchActionsVariable(scope: RunnerScope, name: String, etag: String?) async throws -> Conditional<String?> {
+        throw unconfigured("fetchActionsVariable")
+    }
+    func setActionsVariable(scope: RunnerScope, name: String, value: String) async throws { throw unconfigured("setActionsVariable") }
+    func deleteActionsVariable(scope: RunnerScope, name: String) async throws { throw unconfigured("deleteActionsVariable") }
 }
 
 /// Environment key for injecting API service

@@ -220,6 +220,7 @@ struct AppDependencies {
                 case let .start(id): actions.start(id)
                 case let .stop(id): actions.stop(id)
                 case let .restart(id): actions.restart(id)
+                case let .takeOver(id): actions.takeOver(id)
                 case .command(.startAll): actions.startAll()
                 case .command(.stopAll): actions.stopAll()
                 case .command(.newRunner): router.newRunner()

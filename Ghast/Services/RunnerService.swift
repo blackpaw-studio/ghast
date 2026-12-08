@@ -563,6 +563,11 @@ class RunnerService {
         updateRunner(id: id) { $0.vmResources = resources }
     }
 
+    /// Take Over: asks the Mac holding a VM runner's job queue to hand it to this Mac.
+    func takeOverQueue(id: String) {
+        tart.takeOverQueue(id: id)
+    }
+
     /// Hides the "labels no longer apply" note for good.
     func dismissOnDemandNote(id: String) {
         updateRunner(id: id) { $0.showsOnDemandNote = false }

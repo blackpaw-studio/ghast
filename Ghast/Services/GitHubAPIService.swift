@@ -117,6 +117,53 @@ final class GitHubAPIService: GitHubAPIServiceProtocol {
         return page.map(\.jobs)
     }
 
+    // MARK: - Actions variables
+
+    func fetchActionsVariable(scope: RunnerScope, name: String, etag: String?) async throws -> Conditional<String?> {
+        var request = makeRequest(method: "GET", path: Self.variablesPath(scope, name))
+        if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        let (data, response) = try await executor.execute(request, accepting: [304, 404])
+        switch response.statusCode {
+        case 304: return .notModified
+        case 404: return .fresh(nil, etag: nil)
+        default:
+            let variable: ActionsVariable = try Self.decode(data)
+            return .fresh(variable.value, etag: response.value(forHTTPHeaderField: "ETag"))
+        }
+    }
+
+    /// Updates the variable, creating it when it doesn't exist. An organization variable is
+    /// created visible to no repository, so no workflow can read it.
+    func setActionsVariable(scope: RunnerScope, name: String, value: String) async throws {
+        let update = try jsonRequest(method: "PATCH", path: Self.variablesPath(scope, name), body: ActionsVariableBody(name: name, value: value))
+        let (_, response) = try await executor.execute(update, accepting: [404])
+        guard response.statusCode == 404 else { return }
+        let body: ActionsVariableBody
+        switch scope {
+        case .repository: body = ActionsVariableBody(name: name, value: value)
+        case .organization: body = ActionsVariableBody(name: name, value: value, visibility: "selected", selectedRepositoryIDs: [])
+        }
+        try await perform(jsonRequest(method: "POST", path: Self.variablesPath(scope), body: body))
+    }
+
+    func deleteActionsVariable(scope: RunnerScope, name: String) async throws {
+        let request = makeRequest(method: "DELETE", path: Self.variablesPath(scope, name))
+        _ = try await executor.execute(request, accepting: [404])
+    }
+
+    /// `{scope prefix}/actions/variables[/{name}]`.
+    private static func variablesPath(_ scope: RunnerScope, _ name: String? = nil) -> String {
+        let base = "\(scope.apiPathPrefix)/actions/variables"
+        return name.map { "\(base)/\($0)" } ?? base
+    }
+
+    private func jsonRequest(method: String, path: String, body: some Encodable) throws -> URLRequest {
+        var request = makeRequest(method: method, path: path)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
+        return request
+    }
+
     /// A GET with `If-None-Match`; 304 is `.notModified`, other failures throw as usual.
     private func conditional<Page: Decodable & Sendable>(path: String, query: [URLQueryItem], etag: String?) async throws -> Conditional<Page> {
         var request = makeRequest(method: "GET", path: path, query: query)
@@ -323,5 +370,22 @@ private struct JITConfigRequest: Encodable, Sendable {
         case name, labels
         case runnerGroupID = "runner_group_id"
         case workFolder = "work_folder"
+    }
+}
+
+private struct ActionsVariable: Decodable, Sendable {
+    let value: String
+}
+
+/// A variable write. The visibility fields are sent for an organization variable only.
+private struct ActionsVariableBody: Encodable {
+    let name: String
+    let value: String
+    var visibility: String?
+    var selectedRepositoryIDs: [Int]?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, value, visibility
+        case selectedRepositoryIDs = "selected_repository_ids"
     }
 }

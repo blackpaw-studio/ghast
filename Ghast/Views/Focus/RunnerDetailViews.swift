@@ -71,6 +71,11 @@ struct LocalRunnerDetail: View {
         }
     }
 
+    /// Why the last Take Over didn't happen, while it still applies.
+    private var takeoverNote: QueueTakeoverNote? {
+        if case let .onDemand(state) = processState { state.takeoverNote } else { nil }
+    }
+
     /// A VM runner's image as people read it ("macOS Tahoe · Xcode 27.2"); nil on the host.
     private var imageLabel: String? { runner.imageLabel }
 
@@ -79,6 +84,7 @@ struct LocalRunnerDetail: View {
             status: item.status,
             time: time,
             secondaryLine: item.status.secondaryLine(location: .thisMac, time: time, imageLabel: imageLabel),
+            note: takeoverNote?.text,
             stats: RunnerDisplayStatus.localStats(processState: processState, lastExit: runner.lastExit, activity: activity, time: time),
             // A VM runner takes jobs by name (`runs-on: <name>`); its labels pick nothing.
             labels: runner.backend == .host ? item.labels : []
@@ -96,6 +102,10 @@ struct LocalRunnerDetail: View {
                 )
             case .stopped:
                 HeaderActionRow(hint: nil, start: { actions.start(runner.id) }, reconfigure: nil, isStartEnabled: !actions.isFlowBusy(runner.id))
+            case .onDemand(.standingBy):
+                TakeOverActionRow(takeOver: { actions.takeOver(runner.id) }, isEnabled: !actions.isFlowBusy(runner.id))
+            case .onDemand(.takingOver):
+                TakeOverActionRow(takeOver: {}, isEnabled: false)
             default:
                 EmptyView()
             }

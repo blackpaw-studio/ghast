@@ -26,6 +26,7 @@ enum MenuBarAction: Sendable, Equatable {
     case start(runnerID: String)
     case stop(runnerID: String)
     case restart(runnerID: String)
+    case takeOver(runnerID: String)
     case command(MenuBarCommand)
 }
 
@@ -156,6 +157,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         case .start: item = actionItem("Start", .start(runnerID: runner.id))
         case .stop: item = actionItem("Stop", .stop(runnerID: runner.id))
         case .restart: item = actionItem("Restart", .restart(runnerID: runner.id))
+        case let .takeOver(isEnabled):
+            item = actionItem("Take Over", .takeOver(runnerID: runner.id))
+            item.isEnabled = runner.canControl && isEnabled
+            return item
         }
         item.isEnabled = runner.canControl
         return item

@@ -166,7 +166,9 @@ final class TartBackend: RunnerBackend {
                     onQueue: { [weak self] status in self?.queueChanged(entry, to: status) },
                     onLog: { [weak self] line in self?.demandLog(entry, line) },
                     role: { [weak self] in self?.host?.runner(id: entry.runnerID)?.queueRole ?? .primary },
-                    idleSince: { entry.idleSince }
+                    idleSince: { entry.idleSince },
+                    hasVMAwaitingJob: { entry.hasVMAwaitingJob },
+                    onTakeoverNote: { [weak self] note in self?.takeoverNoteChanged(entry, to: note) }
                 )
                 try await entry.source.run(context)
                 return
@@ -198,9 +200,11 @@ final class TartBackend: RunnerBackend {
             entry.idleReaper = nil
             let source = entry.source
             entry.sleepRelease = Task { @MainActor in await source.close() }
+            let previous = entry.queue
             entry.queue = .released(.sleep)
+            entry.takeoverNote = nil
             forgetDemand(entry)
-            if let line = Self.queueLogLine(entry.queue), let runner = host?.runner(id: entry.runnerID) {
+            if let line = Self.queueLogLine(from: previous, to: entry.queue), let runner = host?.runner(id: entry.runnerID) {
                 log(line, runner: runner)
             }
             publish(entry)
@@ -220,6 +224,7 @@ final class TartBackend: RunnerBackend {
         guard isCurrent(entry), entry.isAsleep, !entry.isStopRequested else { return }
         entry.isAsleep = false
         entry.queue = .connecting
+        entry.takeoverNote = nil
         publish(entry)
         entry.demandTask = Task { @MainActor [weak self] in await self?.runDemand(entry) }
     }
@@ -246,12 +251,28 @@ final class TartBackend: RunnerBackend {
         log(line, runner: runner)
     }
 
-    /// Shows who holds the job queue, and logs each change once.
+    /// Take Over: asks the Mac holding this runner's job queue to let go. Only while another
+    /// Mac holds it and the runner is neither stopping nor asleep.
+    func takeOverQueue(id: String) {
+        guard let entry = entries[id], entry.queue == .heldElsewhere, !entry.isStopRequested, !entry.isAsleep else { return }
+        entry.source.requestTakeover()
+    }
+
+    /// A take-over didn't happen: shown until the next queue status change.
+    private func takeoverNoteChanged(_ entry: OnDemandEntry, to note: QueueTakeoverNote) {
+        guard isCurrent(entry), !entry.isStopRequested, !entry.isAsleep else { return }
+        entry.takeoverNote = note
+        publish(entry)
+    }
+
+    /// Shows who holds the job queue, and logs each change once. A change clears the take-over note.
     private func queueChanged(_ entry: OnDemandEntry, to status: JobQueueStatus) {
         guard isCurrent(entry), !entry.isStopRequested, !entry.isAsleep, entry.queue != status else { return }
+        let previous = entry.queue
         entry.queue = status
+        entry.takeoverNote = nil
         if Self.losesJobs(status) { forgetDemand(entry) }
-        if let line = Self.queueLogLine(status), let runner = host?.runner(id: entry.runnerID) {
+        if let line = Self.queueLogLine(from: previous, to: status), let runner = host?.runner(id: entry.runnerID) {
             log(line, runner: runner)
         }
         publish(entry)
@@ -262,7 +283,7 @@ final class TartBackend: RunnerBackend {
     /// next `.holding` brings the real demand back through the session's statistics.
     private static func losesJobs(_ status: JobQueueStatus) -> Bool {
         switch status {
-        case .heldElsewhere, .released: true
+        case .heldElsewhere, .takingOver, .released: true
         case .connecting, .holding, .noQueue: false
         }
     }
@@ -273,13 +294,16 @@ final class TartBackend: RunnerBackend {
         watchIdleVMs(entry)
     }
 
-    private static func queueLogLine(_ status: JobQueueStatus) -> String? {
+    /// The source logs how a take-over ended (holding, or standing by again), so those changes
+    /// out of `.takingOver` add no line of their own.
+    private static func queueLogLine(from previous: JobQueueStatus, to status: JobQueueStatus) -> String? {
+        if previous == .takingOver, status == .holding || status == .heldElsewhere { return nil }
         switch status {
-        case .holding: "Took the job queue"
-        case .heldElsewhere: "Another Mac has the job queue; standing by"
-        case .released(.handoff): "Handing the job queue back to the primary"
-        case .released(.sleep): "Released the job queue (sleep)"
-        case .connecting, .noQueue: nil
+        case .holding: return "Took the job queue"
+        case .heldElsewhere: return "Another Mac has the job queue; standing by"
+        case .released(.handoff): return "Handing the job queue back to the primary"
+        case .released(.sleep): return "Released the job queue (sleep)"
+        case .connecting, .noQueue, .takingOver, .released(.takeover): return nil
         }
     }
 

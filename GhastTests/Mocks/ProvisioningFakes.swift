@@ -244,6 +244,14 @@ final class FlowGitHubAPI: GitHubAPIServiceProtocol {
         .fresh([], etag: nil)
     }
 
+    func fetchActionsVariable(scope: RunnerScope, name: String, etag: String?) async throws -> Conditional<String?> {
+        .fresh(nil, etag: nil)
+    }
+
+    func setActionsVariable(scope: RunnerScope, name: String, value: String) async throws {}
+
+    func deleteActionsVariable(scope: RunnerScope, name: String) async throws {}
+
     func generateJITConfig(
         for scope: RunnerScope,
         name: String,

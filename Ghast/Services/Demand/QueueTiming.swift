@@ -17,6 +17,15 @@ struct QueueTiming: Sendable {
     /// so a message that never arrived (or arrived unreadable) cannot strand a job.
     var reconcileInterval: Duration = .seconds(2 * 60)
 
+    /// A holder reads the take-over request this often (with the last ETag).
+    var takeoverPollInterval: Duration = .seconds(15)
+    /// While taking over, a taken queue is retried this often, whatever the role; a holder
+    /// waiting on a VM to start its job re-checks this often.
+    var takeoverRetryInterval: Duration = .seconds(2)
+    /// A take-over that hasn't got the queue by then gives up; a holder drops a request it
+    /// first saw longer ago than this.
+    var takeoverTimeout: Duration = .seconds(2 * 60)
+
     static let standard = QueueTiming()
 
     /// The wait before retry number `streak` (0 for the first) of a queue another Mac holds.

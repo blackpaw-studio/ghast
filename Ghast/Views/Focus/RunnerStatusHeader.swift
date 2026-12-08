@@ -6,6 +6,8 @@ struct RunnerStatusHeader<Actions: View>: View {
     let status: RunnerDisplayStatus
     let time: DisplayTime
     let secondaryLine: String
+    /// One more line under the secondary line, for something that just went wrong.
+    var note: String?
     let stats: [StatItem]
     let labels: [String]
     @ViewBuilder let actions: () -> Actions
@@ -25,6 +27,12 @@ struct RunnerStatusHeader<Actions: View>: View {
                         .font(FocusType.body)
                         .foregroundStyle(.secondary)
                         .padding(.leading, FocusMetrics.headerTextIndent)
+                    if let note {
+                        Text(note)
+                            .font(FocusType.callout)
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, FocusMetrics.headerTextIndent)
+                    }
                     if let fraction = status.downloadFraction {
                         ProgressView(value: fraction)
                             .frame(maxWidth: FocusMetrics.headerDownloadBarWidth)
@@ -81,6 +89,23 @@ struct HeaderActionRow: View {
         .buttonBorderShape(.capsule)
         .padding(.leading, FocusMetrics.headerTextIndent)
         .padding(.top, FocusMetrics.headerActionsTop)
+    }
+}
+
+/// A VM runner standing by behind another Mac's job queue: Take Over asks that Mac to let go.
+struct TakeOverActionRow: View {
+    let takeOver: () -> Void
+    var isEnabled = true
+
+    var body: some View {
+        Button("Take Over", action: takeOver)
+            .buttonStyle(.bordered)
+            .disabled(!isEnabled)
+            .help("Ask the Mac that has the job queue to hand it to this Mac")
+            .controlSize(.large)
+            .buttonBorderShape(.capsule)
+            .padding(.leading, FocusMetrics.headerTextIndent)
+            .padding(.top, FocusMetrics.headerActionsTop)
     }
 }
 

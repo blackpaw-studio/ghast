@@ -17,6 +17,7 @@ final class FakeJobDemandSource: JobDemandSource {
     private(set) var runCount = 0
     private(set) var closeCount = 0
     private(set) var deleteRemoteCount = 0
+    private(set) var takeoverRequests = 0
 
     init(runnerName: String, initialDemand: Int?, jit: @escaping @MainActor (String, String) async throws -> GitHubJITConfig) {
         self.runnerName = runnerName
@@ -59,6 +60,13 @@ final class FakeJobDemandSource: JobDemandSource {
     }
 
     func close() async { closeCount += 1 }
+
+    func requestTakeover() { takeoverRequests += 1 }
+
+    /// Reports a take-over note as the runner would get it.
+    func emitTakeoverNote(_ note: QueueTakeoverNote) { context?.onTakeoverNote(note) }
+    /// Whether the runner would say a VM is waiting for its job right now.
+    var hasVMAwaitingJob: Bool? { context?.hasVMAwaitingJob() }
 
     func deleteRemote() async throws {
         deleteRemoteCount += 1

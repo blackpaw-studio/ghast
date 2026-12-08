@@ -5,7 +5,8 @@ import Foundation
 @MainActor @Suite struct DemandSourceFactoryTests {
     let clock = FakeClock()
     let api = MockGitHubAPIService()
-    let sleeper = ManualSleeper()
+    // Wakes on cancel: a held queue's take-over watch parks in a sleep that Stop must end.
+    let sleeper = ManualSleeper(wakesOnCancel: true)
     let demand = DemandRecorder()
 
     private func makeFactory(_ replies: [FakeTransport.Reply]) -> (DemandSourceFactory, FakeTransport) {
