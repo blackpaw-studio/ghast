@@ -15,7 +15,7 @@ import Foundation
         )
         let source = ScaleSetDemandSource(
             name: "mac-vm", groupID: { groupID }, client: client, transport: transport, ownerName: "Dionysus",
-            sleeper: sleeps.sleeper, clock: clock, timing: timing
+            takeover: nil, sleeper: sleeps.sleeper, clock: clock, timing: timing
         )
         return (source, transport)
     }
@@ -351,8 +351,10 @@ import Foundation
     private(set) var values: [Int] = []
     private(set) var queue: [JobQueueStatus] = []
     private(set) var logs: [String] = []
+    private(set) var notes: [QueueTakeoverNote] = []
     var role = QueueRole.primary
     var idleSince: Date?
+    var hasVMAwaitingJob = false
 
     var record: @MainActor (Int) -> Void { { [self] in values.append($0) } }
 
@@ -362,7 +364,9 @@ import Foundation
             onQueue: { [self] in queue.append($0) },
             onLog: { [self] in logs.append($0) },
             role: { [self] in role },
-            idleSince: { [self] in idleSince }
+            idleSince: { [self] in idleSince },
+            hasVMAwaitingJob: { [self] in hasVMAwaitingJob },
+            onTakeoverNote: { [self] in notes.append($0) }
         )
     }
 }

@@ -262,7 +262,7 @@ final class TartBackend: RunnerBackend {
     /// next `.holding` brings the real demand back through the session's statistics.
     private static func losesJobs(_ status: JobQueueStatus) -> Bool {
         switch status {
-        case .heldElsewhere, .released: true
+        case .heldElsewhere, .takingOver, .released: true
         case .connecting, .holding, .noQueue: false
         }
     }
@@ -279,7 +279,7 @@ final class TartBackend: RunnerBackend {
         case .heldElsewhere: "Another Mac has the job queue; standing by"
         case .released(.handoff): "Handing the job queue back to the primary"
         case .released(.sleep): "Released the job queue (sleep)"
-        case .connecting, .noQueue: nil
+        case .connecting, .noQueue, .takingOver, .released(.takeover): nil
         }
     }
 

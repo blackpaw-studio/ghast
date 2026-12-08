@@ -16,6 +16,7 @@ final class ScaleSetDemandSource: JobDemandSource {
     private let client: ActionsServiceClient
     private let transport: any HTTPTransport
     private let ownerName: String
+    private let takeover: (any QueueTakeoverChannel)?
     private let sleeper: Sleeper
     private let clock: any AppClock
     private let timing: QueueTiming
@@ -26,7 +27,10 @@ final class ScaleSetDemandSource: JobDemandSource {
     /// - Parameters:
     ///   - name: The runner's name, which is the scale set's name and its `runs-on` label.
     ///   - groupID: Resolves the runner group the set lives in.
-    ///   - ownerName: Shown as the session's owner on GitHub (the Mac's name).
+    ///   - ownerName: Shown as the session's owner on GitHub (the Mac's name), and named as
+    ///     the requester of a take-over.
+    ///   - takeover: Where take-over requests are written and read; nil for a source that
+    ///     neither asks for the queue nor hands it over.
     ///   - sleeper, retry: The wait between retries of a failed poll on the same session.
     ///   - clock, timing: When this Mac retries a queue another Mac holds, and when a standby
     ///     gives the queue up.
@@ -36,6 +40,7 @@ final class ScaleSetDemandSource: JobDemandSource {
         client: ActionsServiceClient,
         transport: any HTTPTransport,
         ownerName: String,
+        takeover: (any QueueTakeoverChannel)?,
         sleeper: @escaping Sleeper,
         clock: any AppClock = SystemClock(),
         timing: QueueTiming = .standard,
@@ -50,6 +55,7 @@ final class ScaleSetDemandSource: JobDemandSource {
         self.client = client
         self.transport = transport
         self.ownerName = ownerName
+        self.takeover = takeover
     }
 
     /// The set's id: looked up by name in its group, created when there is none.
@@ -249,6 +255,8 @@ final class ScaleSetDemandSource: JobDemandSource {
             Self.logger.notice("Could not delete the message session: \(error.localizedDescription, privacy: .public)")
         }
     }
+
+    func requestTakeover() {}
 
     func deleteRemote() async throws {
         let id: Int

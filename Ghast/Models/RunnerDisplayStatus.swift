@@ -75,8 +75,8 @@ enum OnDemandPhase: Sendable, Equatable {
             switch state.queue {
             case .holding: self = .waitingForJobs(.thisMac)
             case .noQueue: self = .waitingForJobs(.noQueue)
-            case .heldElsewhere: self = .standingBy
-            case .released(.handoff): self = .handingOff
+            case .heldElsewhere, .takingOver: self = .standingBy
+            case .released(.handoff), .released(.takeover): self = .handingOff
             case .connecting, .released(.sleep): self = .connecting
             }
         }

@@ -30,6 +30,7 @@ struct DemandSourceFactory: JobDemandSourceMaking {
             client: client,
             transport: transport,
             ownerName: ownerName,
+            takeover: GitHubVariableTakeoverChannel(scope: runner.scope, name: QueueTakeoverVariable.name(for: runner.name), api: api),
             sleeper: sleeper,
             clock: clock,
             timing: queueTiming,
@@ -103,6 +104,12 @@ final class FallbackDemandSource: JobDemandSource {
 
     func close() async {
         await active?.close()
+    }
+
+    /// Only the scale set has a queue to take over.
+    func requestTakeover() {
+        guard let active, active === primary else { return }
+        primary.requestTakeover()
     }
 
     /// Looks the scale set up by name and deletes it; never creates one to do so.

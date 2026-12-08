@@ -106,4 +106,7 @@ final class RESTPollingDemandSource: JobDemandSource {
 
     /// Polling created nothing on GitHub.
     func deleteRemote() async throws {}
+
+    /// No session, so no queue to take over.
+    func requestTakeover() {}
 }

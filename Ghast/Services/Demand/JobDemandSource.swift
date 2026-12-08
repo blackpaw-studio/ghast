@@ -14,6 +14,9 @@ protocol JobDemandSource: AnyObject {
     func close() async
     /// Remove: deletes the entry's footprint on GitHub (the scale set); already gone is fine.
     func deleteRemote() async throws
+    /// Take Over: asks the Mac holding the job queue to let go. Acted on only while another
+    /// Mac holds it; a source with no queue ignores it.
+    func requestTakeover()
 }
 
 /// What a running demand source reports to and reads from its runner. Role and idle time are
@@ -28,6 +31,11 @@ struct DemandRunContext {
     var role: @MainActor () -> QueueRole = { .primary }
     /// Since when the runner has had no demand and no VMs; nil while it is busy.
     var idleSince: @MainActor () -> Date? = { nil }
+    /// Whether a registered VM is waiting for its job (a holder doesn't hand the queue over
+    /// while one is).
+    var hasVMAwaitingJob: @MainActor () -> Bool = { false }
+    /// A take-over didn't happen; shown until the next queue status change.
+    var onTakeoverNote: @MainActor (QueueTakeoverNote) -> Void = { _ in }
 }
 
 /// A demand source that had been set up stopped reporting. Always worth another try: a
