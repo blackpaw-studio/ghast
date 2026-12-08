@@ -31,6 +31,16 @@ final class ScaleSetDemandSource: JobDemandSource {
     private var pendingTakeover: (id: UUID, deadline: Date)?
     /// The conflict wait in progress; Take Over cancels it to act at once.
     private var conflictSleep: Task<Void, any Error>?
+    /// Take-over requests this Mac has seen while holding the queue.
+    private var takeoverMemory = TakeoverRequestMemory()
+
+    /// Why holding the queue ended without an error.
+    private enum HoldEnd {
+        /// An idle standby gives the queue up.
+        case yield
+        /// Another Mac asked for the queue (the requester, ready for the log).
+        case takeover(requester: String)
+    }
 
     /// - Parameters:
     ///   - name: The runner's name, which is the scale set's name and its `runs-on` label.
@@ -82,22 +92,28 @@ final class ScaleSetDemandSource: JobDemandSource {
     }
 
     /// Holds the job queue and listens on it. Another Mac holding it is waited out here (never
-    /// thrown); a standby that sits idle gives the queue up for the handoff window and then
-    /// takes it again if no primary did.
+    /// thrown); a standby that sits idle, or a holder another Mac asks to let go, gives the
+    /// queue up for the handoff window and then takes it again if no one else did.
     func run(_ context: DemandRunContext) async throws {
         let id = try await ensureScaleSet()
         report(.connecting, context)
         while true {
             let (session, heldSince, statistics) = try await takeQueue(id, context)
+            let end: HoldEnd
             do {
-                try await listen(session, context, heldSince: heldSince, initial: statistics)
+                end = try await hold(session, context, heldSince: heldSince, initial: statistics)
             } catch {
                 await cleanUp(after: error, session: session)
                 throw error
             }
-            // `listen` returns only when this standby yields.
             await closeUncancelled(session)
-            report(.released(.handoff), context)
+            switch end {
+            case .yield:
+                report(.released(.handoff), context)
+            case let .takeover(requester):
+                context.onLog("Handing the job queue to \(requester)")
+                report(.released(.takeover), context)
+            }
             try await sleeper(timing.handoffWindow)
         }
     }
@@ -218,6 +234,75 @@ final class ScaleSetDemandSource: JobDemandSource {
         if !error.isCancellation { await closeUncancelled(session) }
         // The set (or its session) is gone: the next run finds or creates the set again.
         if case ScaleSetError.notFound = error { scaleSetID = nil }
+    }
+
+    // MARK: - Holding
+
+    /// Listens on the queue and, with a take-over channel, watches it for requests. A granted
+    /// request cancels the listening (an ack in flight still completes); a listen that ends
+    /// (a standby's yield, or a failure) stops the watch.
+    private func hold(_ session: ScaleSetMessageSession, _ context: DemandRunContext, heldSince: Date, initial: ScaleSetStatistics) async throws -> HoldEnd {
+        guard let takeover else {
+            try await listen(session, context, heldSince: heldSince, initial: initial)
+            return .yield
+        }
+        let listening = Task { try await self.listen(session, context, heldSince: heldSince, initial: initial) }
+        let watching = Task {
+            let requester = try await self.watchTakeover(takeover, context)
+            listening.cancel()
+            return requester
+        }
+        let listened = await withTaskCancellationHandler {
+            await listening.result
+        } onCancel: {
+            listening.cancel()
+            watching.cancel()
+        }
+        watching.cancel()
+        if case let .success(requester) = await watching.result, !Task.isCancelled {
+            return .takeover(requester: requester)
+        }
+        try listened.get()
+        return .yield
+    }
+
+    /// Reads the take-over request every `takeoverPollInterval` (sending the last ETag) and
+    /// returns the requester once a new request may be granted: at once, or as soon as no VM
+    /// is waiting for its job (re-checked every `takeoverRetryInterval`). A failed read is
+    /// logged once per streak and never ends the hold.
+    private func watchTakeover(_ takeover: any QueueTakeoverChannel, _ context: DemandRunContext) async throws -> String {
+        var etag: String?
+        var request: QueueTakeoverRequest?
+        var lastRead: Date?
+        var isFailing = false
+        while true {
+            try Task.checkCancellation()
+            if lastRead.map({ clock.now().timeIntervalSince($0) >= timing.takeoverPollInterval.seconds }) ?? true {
+                lastRead = clock.now()
+                do {
+                    if case let .value(value, newETag) = try await takeover.read(etag: etag) {
+                        etag = newETag
+                        request = value.flatMap(QueueTakeoverRequest.parse)
+                    }
+                    isFailing = false
+                } catch {
+                    if error.isCancellation { throw error }
+                    if !isFailing {
+                        Self.logger.notice("Could not read the take-over request: \(error.localizedDescription, privacy: .public)")
+                    }
+                    isFailing = true
+                }
+            }
+            let verdict = takeoverMemory.judge(
+                request, ownerName: ownerName, now: clock.now(), timeout: timing.takeoverTimeout,
+                isVMAwaitingJob: context.hasVMAwaitingJob()
+            )
+            switch verdict {
+            case let .release(requester): return requester
+            case .wait: try await sleeper(timing.takeoverRetryInterval)
+            case .ignore: try await sleeper(timing.takeoverPollInterval)
+            }
+        }
     }
 
     /// Polls until cancelled or a failure; returns early only when a standby yields the queue.

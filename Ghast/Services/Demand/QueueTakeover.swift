@@ -60,3 +60,46 @@ struct QueueTakeoverRequest: Codable, Equatable, Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 }
+
+extension QueueTakeoverRequest {
+    /// Longest requester name written to the log.
+    static let maxLoggedRequesterLength = 100
+
+    /// The requester as it may go in the runner's log: control characters removed, clipped.
+    var loggableRequester: String {
+        let scalars = requester.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        let cleaned = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
+        let clipped = String(cleaned.prefix(Self.maxLoggedRequesterLength))
+        return clipped.isEmpty ? "another Mac" : clipped
+    }
+}
+
+/// What a queue holder remembers of take-over requests for as long as its source lives: when it
+/// first saw each one and which it has acted on or dropped. Its own memory, not timestamps in
+/// the request, decides what is new and what is stale, so clocks on the two Macs don't matter.
+struct TakeoverRequestMemory {
+    enum Verdict: Equatable {
+        /// Nothing to act on.
+        case ignore
+        /// A request to grant once no VM is waiting for its job.
+        case wait
+        /// Hand the queue over; the requester's name, ready for the log.
+        case release(requester: String)
+    }
+
+    private var firstSeen: [UUID: Date] = [:]
+    private var settled: Set<UUID> = []
+
+    mutating func judge(_ request: QueueTakeoverRequest?, ownerName: String, now: Date, timeout: Duration, isVMAwaitingJob: Bool) -> Verdict {
+        guard let request, request.requester != ownerName, !settled.contains(request.requestId) else { return .ignore }
+        let first = firstSeen[request.requestId] ?? now
+        firstSeen[request.requestId] = first
+        if now.timeIntervalSince(first) > timeout.seconds {
+            settled.insert(request.requestId)
+            return .ignore
+        }
+        if isVMAwaitingJob { return .wait }
+        settled.insert(request.requestId)
+        return .release(requester: request.loggableRequester)
+    }
+}

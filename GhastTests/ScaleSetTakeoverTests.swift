@@ -132,9 +132,9 @@ import Foundation
             await settle("next attempt") { sleeps.parkedCount == 1 }
         }
         sleeps.wake()
-        await settle("holding") { demand.queue.last == .holding }
+        await settle("holding") { demand.queue.last == .holding && sleeps.parkedCount == 1 }
 
-        #expect(Array(sleeps.requested.prefix(4)) == [.seconds(10), .seconds(2), .seconds(2), .seconds(2)])
+        #expect(sleeps.requested == [.seconds(10), .seconds(2), .seconds(2), .seconds(2), .seconds(15)])
         #expect(demand.queue == [.connecting, .heldElsewhere, .takingOver, .holding])
         #expect(channel.deleteCount == 1)
         #expect(demand.logs.contains("Took the job queue from another Mac"))
@@ -226,5 +226,174 @@ import Foundation
 
         #expect(throws: (any Error).self) { try result.get() }
         #expect(channel.deleteCount == 1)
+    }
+
+    // MARK: - Holder
+
+    /// Runs until the source holds the queue and its take-over watch is parked.
+    private func hold(_ source: ScaleSetDemandSource, context: DemandRunContext? = nil) async -> Task<Void, Error> {
+        let task = start(source, context: context)
+        await settle("holding") { demand.queue.last == .holding && sleeps.parkedCount == 1 }
+        return task
+    }
+
+    @Test("Take Over does nothing unless another Mac holds the queue")
+    func ignoredWhileHolding() async throws {
+        let (source, _) = makeSource([ScaleSetReplies.session(), .hang])
+        let task = await hold(source)
+
+        source.requestTakeover()
+        await Task.yield()
+
+        #expect(channel.writes.isEmpty)
+        #expect(demand.queue == [.connecting, .holding])
+        await stop(task)
+    }
+
+    @Test("a new request deletes the session, names the requester, and waits out the handoff window")
+    func releases() async throws {
+        channel.reads = [.success(request(from: "Apollo"))]
+        let (source, transport) = makeSource([ScaleSetReplies.session(), .hang, ScaleSetReplies.noContent, Self.conflict, .hang])
+        let task = start(source)
+
+        await settle("released") { demand.queue.last == .released(.takeover) && sleeps.parkedCount == 1 }
+        #expect(await calls(transport).contains("DELETE \(Self.sessionsPath)/s-1"))
+        #expect(demand.logs.contains("Handing the job queue to Apollo"))
+        #expect(sleeps.requested.last == .seconds(30))
+
+        sleeps.wake()
+        await settle("retrying") { demand.queue.last == .heldElsewhere }
+        #expect(demand.queue == [.connecting, .holding, .released(.takeover), .heldElsewhere])
+        #expect(await sessionCreates(transport) == 2)
+        await stop(task)
+    }
+
+    @Test("a request from this Mac, a bad payload or another version is ignored", arguments: [
+        #"{"v":1,"requestId":"6F9619FF-8B86-D011-B42D-00C04FC964FF","requester":"Dionysus"}"#,
+        "junk",
+        #"{"v":2,"requestId":"6F9619FF-8B86-D011-B42D-00C04FC964FF","requester":"Apollo"}"#,
+    ])
+    func ignores(value: String) async throws {
+        channel.steadyRead = .value(value, etag: nil)
+        let (source, transport) = makeSource([ScaleSetReplies.session(), .hang])
+        let task = await hold(source)
+        sleeps.wake()
+        await settle("read again") { channel.readCount == 2 && sleeps.parkedCount == 1 }
+
+        #expect(demand.queue == [.connecting, .holding])
+        #expect(!(await calls(transport)).contains { $0.hasPrefix("DELETE") })
+        await stop(task)
+    }
+
+    @Test("a request already acted on is ignored after this Mac takes the queue back")
+    func ignoresSettled() async throws {
+        channel.steadyRead = request(from: "Apollo")
+        let (source, transport) = makeSource([
+            ScaleSetReplies.session(), .hang, ScaleSetReplies.noContent, ScaleSetReplies.session(id: "s-2"), .hang,
+        ])
+        let task = start(source)
+        await settle("released") { demand.queue.last == .released(.takeover) && sleeps.parkedCount == 1 }
+
+        sleeps.wake()
+        await settle("holding again") { demand.queue.last == .holding && sleeps.parkedCount == 1 && channel.readCount == 2 }
+
+        #expect(demand.queue == [.connecting, .holding, .released(.takeover), .holding])
+        #expect(await calls(transport).filter { $0.hasPrefix("DELETE") }.count == 1)
+        await stop(task)
+    }
+
+    @Test("the holder waits while a VM waits for its job, then releases within one 2 s tick")
+    func waitsForAwaitingVM() async throws {
+        demand.hasVMAwaitingJob = true
+        channel.reads = [.success(request(from: "Apollo"))]
+        let (source, _) = makeSource([ScaleSetReplies.session(), .hang, ScaleSetReplies.noContent, .hang])
+        let task = await hold(source)
+
+        for _ in 0..<3 {
+            #expect(sleeps.requested.last == .seconds(2))
+            sleeps.wake()
+            await settle("next tick") { sleeps.parkedCount == 1 }
+        }
+        #expect(demand.queue == [.connecting, .holding])
+
+        demand.hasVMAwaitingJob = false
+        sleeps.wake()
+        await settle("released") { demand.queue.last == .released(.takeover) }
+        #expect(channel.readCount == 1)
+        await stop(task)
+    }
+
+    @Test("a request still there 2 min after it was first seen is dropped")
+    func dropsStale() async throws {
+        demand.hasVMAwaitingJob = true
+        channel.steadyRead = request(from: "Apollo")
+        let (source, transport) = makeSource([ScaleSetReplies.session(), .hang])
+        let task = await hold(source)
+
+        clock.advance(by: 121)
+        demand.hasVMAwaitingJob = false
+        sleeps.wake()
+        await settle("read again") { channel.readCount == 2 && sleeps.parkedCount == 1 }
+
+        #expect(demand.queue == [.connecting, .holding])
+        #expect(!(await calls(transport)).contains { $0.hasPrefix("DELETE") })
+        await stop(task)
+    }
+
+    @Test("the holder reads every 15 s and sends the last ETag")
+    func pollsWithETag() async throws {
+        var readTimes: [Date] = []
+        channel.onRead = { [clock] in readTimes.append(clock.now()) }
+        channel.reads = [.success(.value(nil, etag: "e1")), .success(.notModified)]
+        let (source, _) = makeSource([ScaleSetReplies.session(), .hang])
+        let task = await hold(source)
+
+        for reads in 2...3 {
+            sleeps.wake()
+            await settle("read \(reads)") { channel.readCount == reads && sleeps.parkedCount == 1 }
+        }
+
+        #expect(channel.readETags == [nil, "e1", "e1"])
+        #expect(zip(readTimes, readTimes.dropFirst()).map { $1.timeIntervalSince($0) } == [15, 15])
+        #expect(sleeps.requested == [.seconds(15), .seconds(15), .seconds(15)])
+        await stop(task)
+    }
+
+    @Test("failed reads stay out of the runner's log and the holder keeps listening")
+    func readFailures() async throws {
+        channel.reads = Array(repeating: .failure(GitHubAPIError.serverError(502)), count: 3)
+        let (source, _) = makeSource([ScaleSetReplies.session(), .hang])
+        let task = await hold(source)
+
+        for reads in 2...4 {
+            sleeps.wake()
+            await settle("read \(reads)") { channel.readCount == reads && sleeps.parkedCount == 1 }
+        }
+
+        #expect(demand.logs.isEmpty)
+        #expect(demand.queue == [.connecting, .holding])
+        await stop(task)
+    }
+
+    @Test("an idle standby still yields the queue while the watch runs")
+    func standbyStillYields() async throws {
+        var idleReads = 0
+        let idleStart = clock.now()
+        var context = demand.context
+        context.role = { .standby }
+        context.idleSince = { [clock] in
+            idleReads += 1
+            if idleReads == 2 { clock.advance(by: 300) }
+            return idleStart
+        }
+        let (source, transport) = makeSource([ScaleSetReplies.session(), ScaleSetReplies.noMessage, ScaleSetReplies.noContent, .hang])
+        let task = start(source, context: context)
+
+        await settle("handed off") { demand.queue.last == .released(.handoff) && sleeps.parkedCount == 1 }
+
+        #expect(demand.queue == [.connecting, .holding, .released(.handoff)])
+        #expect(await calls(transport).contains("DELETE \(Self.sessionsPath)/s-1"))
+        #expect(sleeps.requested.last == .seconds(30))
+        await stop(task)
     }
 }
