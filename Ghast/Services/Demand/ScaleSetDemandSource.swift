@@ -23,6 +23,14 @@ final class ScaleSetDemandSource: JobDemandSource {
     private let retry: ActionsServiceClient.RetryPolicy
     private var scaleSetID: Int?
     private var session: ScaleSetMessageSession?
+    /// The queue status last reported; Take Over acts only on `.heldElsewhere`.
+    private var reportedQueue: JobQueueStatus?
+    /// Take Over was pressed and its request isn't written yet.
+    private var isTakeoverWanted = false
+    /// The request this Mac wrote and waits on, and when it gives up.
+    private var pendingTakeover: (id: UUID, deadline: Date)?
+    /// The conflict wait in progress; Take Over cancels it to act at once.
+    private var conflictSleep: Task<Void, any Error>?
 
     /// - Parameters:
     ///   - name: The runner's name, which is the scale set's name and its `runs-on` label.
@@ -78,7 +86,7 @@ final class ScaleSetDemandSource: JobDemandSource {
     /// takes it again if no primary did.
     func run(_ context: DemandRunContext) async throws {
         let id = try await ensureScaleSet()
-        context.onQueue(.connecting)
+        report(.connecting, context)
         while true {
             let (session, heldSince, statistics) = try await takeQueue(id, context)
             do {
@@ -89,13 +97,19 @@ final class ScaleSetDemandSource: JobDemandSource {
             }
             // `listen` returns only when this standby yields.
             await closeUncancelled(session)
-            context.onQueue(.released(.handoff))
+            report(.released(.handoff), context)
             try await sleeper(timing.handoffWindow)
         }
     }
 
+    private func report(_ status: JobQueueStatus, _ context: DemandRunContext) {
+        reportedQueue = status
+        context.onQueue(status)
+    }
+
     /// Opens the message session, retrying while another Mac holds it. A primary retries at a
-    /// fixed pace, a standby backs off. Reports `.heldElsewhere` once per streak of conflicts.
+    /// fixed pace, a standby backs off, and a take-over retries every `takeoverRetryInterval`.
+    /// Reports `.heldElsewhere` once per streak of conflicts.
     private func takeQueue(_ scaleSetID: Int, _ context: DemandRunContext) async throws -> (ScaleSetMessageSession, heldSince: Date, statistics: ScaleSetStatistics) {
         var conflicts = 0
         while true {
@@ -105,19 +119,97 @@ final class ScaleSetDemandSource: JobDemandSource {
             do {
                 let created = try await session.create(ownerName: ownerName)
                 guard let statistics = created.statistics else { throw ScaleSetError.badResponse("session statistics missing") }
-                context.onQueue(.holding)
+                if pendingTakeover != nil {
+                    await endTakeover()
+                    context.onLog("Took the job queue from another Mac")
+                }
+                report(.holding, context)
                 context.onDemand(statistics.totalAssignedJobs)
                 return (session, clock.now(), statistics)
             } catch ScaleSetError.conflict {
                 self.session = nil
-                if conflicts == 0 { context.onQueue(.heldElsewhere) }
-                try await sleeper(timing.conflictWait(role: context.role(), streak: conflicts))
+                if conflicts == 0 { report(.heldElsewhere, context) }
+                try await waitOutConflict(context, streak: conflicts)
                 conflicts += 1
             } catch {
                 await cleanUp(after: error, session: session)
+                if !error.isCancellation { await endTakeover() }
                 throw error
             }
         }
+    }
+
+    // MARK: - Take-over (requester)
+
+    func requestTakeover() {
+        guard takeover != nil, reportedQueue == .heldElsewhere, pendingTakeover == nil else { return }
+        isTakeoverWanted = true
+        conflictSleep?.cancel()
+    }
+
+    /// The wait before the next try for a queue another Mac holds. Take Over pressed during
+    /// the wait cuts it short: the request is written at once and the take-over pace begins.
+    /// A take-over past its deadline is given up here, back to the role's pace.
+    private func waitOutConflict(_ context: DemandRunContext, streak: Int) async throws {
+        while true {
+            if let pending = pendingTakeover, clock.now() >= pending.deadline {
+                await endTakeover()
+                context.onLog("The other Mac didn't hand over the job queue")
+                report(.heldElsewhere, context)
+                context.onTakeoverNote(.noResponse)
+            }
+            if isTakeoverWanted { try await askForQueue(context) }
+            let wait = pendingTakeover == nil ? timing.conflictWait(role: context.role(), streak: streak) : timing.takeoverRetryInterval
+            guard try await sleepUnlessTakeover(wait) else { return }
+        }
+    }
+
+    /// Writes the take-over request. A refused write leaves a note and this Mac standing by.
+    private func askForQueue(_ context: DemandRunContext) async throws {
+        isTakeoverWanted = false
+        guard pendingTakeover == nil, let takeover else { return }
+        let request = QueueTakeoverRequest(requestId: UUID(), requester: ownerName)
+        let deadline = clock.now().addingTimeInterval(timing.takeoverTimeout.seconds)
+        do {
+            try await takeover.write(request.encoded())
+        } catch {
+            if error.isCancellation {
+                // The write may have landed: Stop's `close()` deletes it.
+                pendingTakeover = (request.requestId, deadline)
+                throw error
+            }
+            context.onTakeoverNote(.askFailed(reason: error.localizedDescription))
+            return
+        }
+        pendingTakeover = (request.requestId, deadline)
+        report(.takingOver, context)
+    }
+
+    /// Forgets the take-over and deletes its request: best effort, and not cut short by Stop.
+    private func endTakeover() async {
+        isTakeoverWanted = false
+        guard pendingTakeover != nil, let takeover else { return }
+        pendingTakeover = nil
+        do {
+            try await Task { try await takeover.delete() }.value
+        } catch {
+            Self.logger.notice("Could not delete the take-over request: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Sleeps for `duration`; true when Take Over cut the sleep short.
+    private func sleepUnlessTakeover(_ duration: Duration) async throws -> Bool {
+        let sleeper = sleeper
+        let sleep = Task { try await sleeper(duration) }
+        conflictSleep = sleep
+        defer { conflictSleep = nil }
+        _ = await withTaskCancellationHandler {
+            await sleep.result
+        } onCancel: {
+            sleep.cancel()
+        }
+        try Task.checkCancellation()
+        return isTakeoverWanted
     }
 
     /// A retry opens a new session, so this one must go first or the next create gets 409.
@@ -243,6 +335,7 @@ final class ScaleSetDemandSource: JobDemandSource {
     }
 
     func close() async {
+        await endTakeover()
         guard let session else { return }
         await closeUncancelled(session)
     }
@@ -255,8 +348,6 @@ final class ScaleSetDemandSource: JobDemandSource {
             Self.logger.notice("Could not delete the message session: \(error.localizedDescription, privacy: .public)")
         }
     }
-
-    func requestTakeover() {}
 
     func deleteRemote() async throws {
         let id: Int
