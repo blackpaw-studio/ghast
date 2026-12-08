@@ -360,3 +360,98 @@ import Foundation
         #expect(!GitHubAPIError.unauthorized.isCancellation)
     }
 }
+
+// MARK: - Actions variables (queue take-over channel)
+
+extension GitHubAPIServiceRequestTests {
+    private func body(_ request: URLRequest) throws -> [String: Any] {
+        let data = try #require(request.httpBody)
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    @Test("a variable read sends If-None-Match and returns the value with its ETag")
+    func fetchVariable() async throws {
+        let (service, transport) = makeService([.json(#"{"name":"GHAST_QUEUE_MAC_VM","value":"hello"}"#, headers: ["ETag": "e1"])])
+
+        let result = try await service.fetchActionsVariable(scope: .repository(fullName: "octo/ghast"), name: "GHAST_QUEUE_MAC_VM", etag: "e0")
+
+        guard case let .fresh(value, etag) = result else { Issue.record("expected fresh"); return }
+        #expect(value == "hello")
+        #expect(etag == "e1")
+        let request = try #require(await transport.requests.first)
+        #expect(request.httpMethod == "GET")
+        #expect(request.url?.path == "/repos/octo/ghast/actions/variables/GHAST_QUEUE_MAC_VM")
+        #expect(request.value(forHTTPHeaderField: "If-None-Match") == "e0")
+        expectStandardHeaders(request)
+    }
+
+    @Test("a variable read maps 304 to not modified and 404 to no value")
+    func fetchVariableConditional() async throws {
+        let (service, _) = makeService([.json("", status: 304), .json(#"{"message":"Not Found"}"#, status: 404)])
+        let scope = RunnerScope.organization(login: "blackpaw")
+
+        guard case .notModified = try await service.fetchActionsVariable(scope: scope, name: "V", etag: "e") else {
+            Issue.record("expected notModified"); return
+        }
+        guard case let .fresh(value, etag) = try await service.fetchActionsVariable(scope: scope, name: "V", etag: nil) else {
+            Issue.record("expected fresh"); return
+        }
+        #expect(value == nil)
+        #expect(etag == nil)
+    }
+
+    @Test("a repo variable write tries PATCH, then creates it with POST on 404")
+    func setRepoVariable() async throws {
+        let (service, transport) = makeService([.json(#"{"message":"Not Found"}"#, status: 404), .json("", status: 201)])
+
+        try await service.setActionsVariable(scope: .repository(fullName: "octo/ghast"), name: "V", value: "x")
+
+        let requests = await transport.requests
+        #expect(requests.map(\.httpMethod) == ["PATCH", "POST"])
+        #expect(requests[0].url?.path == "/repos/octo/ghast/actions/variables/V")
+        #expect(requests[1].url?.path == "/repos/octo/ghast/actions/variables")
+        #expect(try body(requests[0]) as NSDictionary == ["name": "V", "value": "x"])
+        #expect(try body(requests[1]) as NSDictionary == ["name": "V", "value": "x"])
+        #expect(requests[1].value(forHTTPHeaderField: "Content-Type") == "application/json")
+    }
+
+    @Test("an existing variable is updated with PATCH alone")
+    func setVariablePatchOnly() async throws {
+        let (service, transport) = makeService([.json("", status: 204)])
+        try await service.setActionsVariable(scope: .repository(fullName: "octo/ghast"), name: "V", value: "x")
+        #expect(await transport.requests.map(\.httpMethod) == ["PATCH"])
+    }
+
+    @Test("an org variable is created visible to no repository")
+    func setOrgVariable() async throws {
+        let (service, transport) = makeService([.json("", status: 404), .json("", status: 201)])
+
+        try await service.setActionsVariable(scope: .organization(login: "blackpaw"), name: "V", value: "x")
+
+        let post = await transport.requests[1]
+        #expect(post.url?.path == "/orgs/blackpaw/actions/variables")
+        let json = try body(post)
+        #expect(json["visibility"] as? String == "selected")
+        #expect((json["selected_repository_ids"] as? [Int]) == [])
+        #expect(json["name"] as? String == "V")
+        #expect(json["value"] as? String == "x")
+    }
+
+    @Test("a refused write throws")
+    func setVariableForbidden() async {
+        let (service, _) = makeService([.json(#"{"message":"Forbidden"}"#, status: 403)])
+        await #expect(throws: GitHubAPIError.self) {
+            try await service.setActionsVariable(scope: .repository(fullName: "octo/ghast"), name: "V", value: "x")
+        }
+    }
+
+    @Test("deleting a variable that is already gone succeeds")
+    func deleteVariable() async throws {
+        let (service, transport) = makeService([.json("", status: 204), .json(#"{"message":"Not Found"}"#, status: 404)])
+        try await service.deleteActionsVariable(scope: .repository(fullName: "octo/ghast"), name: "V")
+        try await service.deleteActionsVariable(scope: .repository(fullName: "octo/ghast"), name: "V")
+        let requests = await transport.requests
+        #expect(requests.map(\.httpMethod) == ["DELETE", "DELETE"])
+        #expect(requests[0].url?.path == "/repos/octo/ghast/actions/variables/V")
+    }
+}

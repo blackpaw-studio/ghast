@@ -157,6 +157,26 @@ class MockGitHubAPIService: GitHubAPIServiceProtocol {
         return workflowJobs[runID] ?? .fresh([], etag: nil)
     }
 
+    /// Actions variables by `<scope prefix>/<name>`; a missing one reads as absent.
+    private(set) var actionsVariables: [String: String] = [:]
+    /// Every variable call as `GET|SET|DELETE <scope prefix>/<name>`.
+    private(set) var variableCalls: [String] = []
+
+    func fetchActionsVariable(scope: RunnerScope, name: String, etag: String?) async throws -> Conditional<String?> {
+        variableCalls.append("GET \(scope.apiPathPrefix)/\(name)")
+        return .fresh(actionsVariables["\(scope.apiPathPrefix)/\(name)"], etag: nil)
+    }
+
+    func setActionsVariable(scope: RunnerScope, name: String, value: String) async throws {
+        variableCalls.append("SET \(scope.apiPathPrefix)/\(name)")
+        actionsVariables["\(scope.apiPathPrefix)/\(name)"] = value
+    }
+
+    func deleteActionsVariable(scope: RunnerScope, name: String) async throws {
+        variableCalls.append("DELETE \(scope.apiPathPrefix)/\(name)")
+        actionsVariables["\(scope.apiPathPrefix)/\(name)"] = nil
+    }
+
     func fetchRunnerApplications(for scope: RunnerScope) async throws -> [GitHubRunnerApplication] {
         if shouldThrowError {
             throw GitHubAPIError.networkError(URLError(.notConnectedToInternet))
