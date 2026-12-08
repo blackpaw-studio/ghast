@@ -23,6 +23,8 @@ struct FocusMainSnapshotTests {
         case vmWaitingForJobs, vmTwoJobs, vmWaitingForSlot
         /// A standby Mac: one that waits behind another Mac's job queue, and one that holds it.
         case vmStandingBy, vmHoldingStandby
+        /// A standby Mac asking for the queue, and one whose ask went unanswered.
+        case vmTakingOver, vmTakeoverFailed
         /// The Configuration tab of an isolating VM runner whose softnet helper isn't installed,
         /// isn't safe, or is older than the installed softnet.
         case vmIsolationSetup, vmIsolationUnsafe, vmIsolationOutdated
@@ -33,6 +35,7 @@ struct FocusMainSnapshotTests {
 
         var isVM: Bool {
             [.vmBooting, .vmPulling, .vmConfiguration, .vmResourcesWarning, .vmWaitingForJobs, .vmTwoJobs, .vmWaitingForSlot, .vmStandingBy, .vmHoldingStandby,
+             .vmTakingOver, .vmTakeoverFailed,
              .vmIsolationSetup, .vmIsolationUnsafe, .vmIsolationOutdated, .vmCache, .vmJobs, .vmJobsEmpty].contains(self)
         }
 
@@ -206,6 +209,10 @@ struct FocusMainSnapshotTests {
             return (onDemand(fixture, queue: .heldElsewhere), OutputParser.consume(vmLog(booting: false), into: .initial).activity)
         case .vmHoldingStandby:
             return (onDemand(fixture), OutputParser.consume(vmLog(booting: false), into: .initial).activity)
+        case .vmTakingOver:
+            return (onDemand(fixture, queue: .takingOver), OutputParser.consume(vmLog(booting: false), into: .initial).activity)
+        case .vmTakeoverFailed:
+            return (onDemand(fixture, queue: .heldElsewhere, takeoverNote: .noResponse), OutputParser.consume(vmLog(booting: false), into: .initial).activity)
         case .vmTwoJobs:
             return (onDemand(fixture, running: 2, liveVMs: ["ghast-1f2e3d-a1b2c3", "ghast-1f2e3d-d4e5f6"]), OutputParser.consume(twoJobsLog, into: .initial).activity)
         case .vmJobs, .vmJobsEmpty:
@@ -241,7 +248,7 @@ struct FocusMainSnapshotTests {
         var copy = runner
         copy.backend = .tart(image: state == .vmResourcesWarning ? FixtureImageDefaults.largeImage : FixtureImageDefaults.xcodeImage)
         copy.showsOnDemandNote = state == .vmWaitingForJobs
-        if state == .vmStandingBy || state == .vmHoldingStandby { copy.queueRole = .standby }
+        if [.vmStandingBy, .vmHoldingStandby, .vmTakingOver, .vmTakeoverFailed].contains(state) { copy.queueRole = .standby }
         if state == .vmCache { copy.usesLocalCache = false }
         if state == .vmResourcesWarning {
             // Memory is blank: the warning counts the image's 40 GB.
@@ -265,10 +272,13 @@ struct FocusMainSnapshotTests {
     /// An on-demand runner started an hour before the fixture's "now".
     private func onDemand(
         _ fixture: FixtureDependencies, booting: Int = 0, running: Int = 0, isWaitingForSlot: Bool = false, liveVMs: [String] = [],
-        queue: JobQueueStatus = .holding
+        queue: JobQueueStatus = .holding, takeoverNote: QueueTakeoverNote? = nil
     ) -> RunnerProcessState {
         let since = fixture.appDependencies.clock.now().addingTimeInterval(-3600)
-        return .onDemand(OnDemandState(since: since, booting: booting, running: running, isWaitingForSlot: isWaitingForSlot, liveVMs: liveVMs, queue: queue))
+        return .onDemand(OnDemandState(
+            since: since, booting: booting, running: running, isWaitingForSlot: isWaitingForSlot, liveVMs: liveVMs, queue: queue,
+            takeoverNote: takeoverNote
+        ))
     }
 
     /// The lifecycle lines Ghast writes before a VM runner has a listener.
