@@ -58,4 +58,6 @@ struct OnDemandState: Sendable, Equatable {
     var queue: JobQueueStatus = .connecting
     /// A wanted VM wasn't booted because network isolation is on but the helper isn't ready.
     var needsIsolationSetup = false
+    /// Why the last Take Over didn't happen; gone at the next queue status change.
+    var takeoverNote: QueueTakeoverNote?
 }

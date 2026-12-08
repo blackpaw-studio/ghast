@@ -13,6 +13,8 @@ final class OnDemandEntry {
     var demand = 0
     /// Whether this Mac holds the scale set's job queue, as the source last reported.
     var queue = JobQueueStatus.connecting
+    /// Why the last Take Over didn't happen; cleared at the next queue status change.
+    var takeoverNote: QueueTakeoverNote?
     /// Since when there has been no demand and no VM; nil while busy. A standby uses it to
     /// decide when to give the queue up.
     var idleSince: Date?
@@ -62,9 +64,13 @@ final class OnDemandEntry {
             isWaitingForSlot: isWaitingForSlot,
             liveVMs: vms.filter(\.isReachable).map(\.clone),
             queue: queue,
-            needsIsolationSetup: isolationNotReady
+            needsIsolationSetup: isolationNotReady,
+            takeoverNote: takeoverNote
         )
     }
+
+    /// A registered VM is waiting for its job: a holder doesn't hand the queue over meanwhile.
+    var hasVMAwaitingJob: Bool { vms.contains(where: \.isAwaitingJob) }
 
     /// No VM boots until the isolation gate may be tried again.
     var isBlockedOnIsolation: Bool { isolationNotReady && !mayRecheckIsolation }
