@@ -142,6 +142,29 @@ import Foundation
         await stop(task)
     }
 
+    @Test("Take Over pressed while the session is being created is dropped once this Mac holds the queue")
+    func pressDuringCreate() async throws {
+        channel.reads = [.success(request(from: "Apollo"))]
+        let (source, transport) = makeSource([
+            Self.conflict, .gated(ScaleSetReplies.session()), .hang, ScaleSetReplies.noContent, Self.conflict, .hang,
+        ])
+        let task = await standBy(source)
+        sleeps.wake()
+        await settle("creating") { await transport.isWaitingAtGate }
+
+        source.requestTakeover()
+        await transport.openGate()
+        // Holding, then handing the queue to Apollo, then another Mac has it again.
+        await settle("handed off") { demand.queue.last == .released(.takeover) && sleeps.parkedCount == 1 }
+        sleeps.wake()
+        await settle("standing by again") { demand.queue.last == .heldElsewhere && sleeps.parkedCount == 1 }
+
+        #expect(channel.writes.isEmpty)
+        #expect(sleeps.requested.last == .seconds(10))
+        #expect(demand.queue == [.connecting, .heldElsewhere, .holding, .released(.takeover), .heldElsewhere])
+        await stop(task)
+    }
+
     @Test("a standby parked in a 60 s wait asks at once, without waiting the sleep out")
     func wakesStandby() async throws {
         demand.role = .standby

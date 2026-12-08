@@ -135,10 +135,11 @@ final class ScaleSetDemandSource: JobDemandSource {
             do {
                 let created = try await session.create(ownerName: ownerName)
                 guard let statistics = created.statistics else { throw ScaleSetError.badResponse("session statistics missing") }
-                if pendingTakeover != nil {
-                    await endTakeover()
-                    context.onLog("Took the job queue from another Mac")
-                }
+                let tookOver = pendingTakeover != nil
+                // Also drops a Take Over pressed while this create was in flight: this Mac
+                // holds the queue now, so it must not ask the next time another Mac has it.
+                await endTakeover()
+                if tookOver { context.onLog("Took the job queue from another Mac") }
                 report(.holding, context)
                 context.onDemand(statistics.totalAssignedJobs)
                 return (session, clock.now(), statistics)
