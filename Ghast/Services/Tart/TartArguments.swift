@@ -26,7 +26,8 @@ enum TartArguments {
     static func stop(_ vm: String, timeout: Int) -> [String] { ["stop", vm, "--timeout", String(timeout)] }
     static func delete(_ vm: String) -> [String] { ["delete", vm] }
 
-    /// Headless boot; the process lives as long as the VM does. `--net-softnet` isolates the
+    /// Headless boot; the process lives as long as the VM does. `--no-audio` keeps guest sound
+    /// (chimes, simulators) off the host's speakers. `--net-softnet` isolates the
     /// guest from the local network. Softnet's default lets a guest reach every port on the
     /// host's bridge address, so the host is blocked too, except DNS (softnet's resolver is at
     /// the gateway) and, when set, the cache port.
@@ -36,7 +37,7 @@ enum TartArguments {
         case .shared: []
         case .softnet(_, let cachePort): ["--net-softnet"] + softnetHostRules(cachePort: cachePort)
         }
-        return ["run", "--no-graphics"] + isolation + dirs + [vm]
+        return ["run", "--no-graphics", "--no-audio"] + isolation + dirs + [vm]
     }
 
     static func softnetHostRules(cachePort: Int?) -> [String] {
