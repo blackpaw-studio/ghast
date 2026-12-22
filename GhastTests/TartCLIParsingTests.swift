@@ -117,7 +117,7 @@ struct TartCLIParsingTests {
         ]
 
         #expect(TartArguments.run("vm1", shares: shares, network: .shared) == [
-            "run", "--no-graphics",
+            "run", "--no-graphics", "--no-audio",
             "--dir=ghast:/Users/x/.ghast/tart-cache:ro",
             "--dir=out:/tmp/out",
             "vm1",
@@ -129,14 +129,14 @@ struct TartCLIParsingTests {
         let share = TartShare(name: "ghast", path: URL(fileURLWithPath: "/x"), isReadOnly: true)
 
         #expect(TartArguments.run("vm1", shares: [share], network: .shared) == [
-            "run", "--no-graphics", "--dir=ghast:/x:ro", "vm1",
+            "run", "--no-graphics", "--no-audio", "--dir=ghast:/x:ro", "vm1",
         ])
         #expect(TartArguments.run("vm1", shares: [share], network: .softnet(helperDirectory: "/usr/local/libexec/ghast")) == [
-            "run", "--no-graphics", "--net-softnet", "--net-softnet-block", "@host",
+            "run", "--no-graphics", "--no-audio", "--net-softnet", "--net-softnet-block", "@host",
             "--net-softnet-allow", "out proto udp @host port 53", "--dir=ghast:/x:ro", "vm1",
         ])
         #expect(TartArguments.run("vm1", shares: [share], network: .softnet(helperDirectory: "/h", cachePort: 50123)) == [
-            "run", "--no-graphics", "--net-softnet", "--net-softnet-block", "@host",
+            "run", "--no-graphics", "--no-audio", "--net-softnet", "--net-softnet-block", "@host",
             "--net-softnet-allow", "out proto udp @host port 53,out proto tcp @host port 50123", "--dir=ghast:/x:ro", "vm1",
         ])
     }

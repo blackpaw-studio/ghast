@@ -105,7 +105,7 @@ struct ProcessTartCLITests {
         )
 
         let spec = try #require(launcher.specs.first)
-        #expect(spec.arguments == ["run", "--no-graphics", "--dir=ghast:/cache:ro", "vm1"])
+        #expect(spec.arguments == ["run", "--no-graphics", "--no-audio", "--dir=ghast:/cache:ro", "vm1"])
         #expect(exits.codes == [9])
         // The partial last line is written before the exit is reported.
         #expect(try String(contentsOf: file, encoding: .utf8) == "[vm a1b2c3] booted\n[vm a1b2c3] last\n")
